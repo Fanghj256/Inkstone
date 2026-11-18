@@ -6,16 +6,29 @@ import os
 import re
 import subprocess
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+import requests
 import yaml
 
 CST = timezone(timedelta(hours=8))
 
 # 网页抓取和视频转写可能同时提交，避免 git index.lock 冲突
 _GIT_LOCK = threading.Lock()
+
+IMAGE_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+)
+IMAGE_EXTS = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
 
 # 这些参数只是追踪用的，去掉之后同一个链接才算同一个
 TRACKING = {
@@ -88,6 +101,92 @@ def write_note(kb, meta, body):
 
     atomic_write_text(path, md_document(meta, body, heading=meta.get("title", "未命名")))
     return path
+
+
+def _image_proxies():
+    proxy = os.environ.get("PROXY", "").strip()
+    return {"http": proxy, "https": proxy} if proxy else None
+
+
+def _download_image(remote):
+    """代理连续下载容易被掐；先重试代理，再直连兜底。"""
+    headers = {"User-Agent": IMAGE_UA, "Referer": "https://x.com/"}
+    errors = []
+    proxies = _image_proxies()
+    for attempt in range(3):
+        try:
+            return requests.get(remote, headers=headers, proxies=proxies, timeout=30)
+        except (requests.exceptions.ProxyError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout) as exc:
+            errors.append(exc)
+            time.sleep(0.8 * (attempt + 1))
+    for attempt in range(2):
+        try:
+            return requests.get(remote, headers=headers, proxies=None, timeout=30)
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout) as exc:
+            errors.append(exc)
+            time.sleep(1.0)
+    raise errors[-1]
+
+
+def attach_images(kb, source, url, text, images):
+    """下载图片到 raw/<source>/images/，替换正文占位符，返回 (正文, 成功, 失败, 路径)。"""
+    folder = kb / "002-references" / "raw" / source / "images"
+    folder.mkdir(parents=True, exist_ok=True)
+    prefix = url_hash(url)
+
+    # 重新抓同一篇时，先清掉旧的同名图片，避免残留
+    for old in folder.glob(f"{prefix}-*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+    saved, failed, saved_paths, pending = 0, 0, [], []
+    for index, image in enumerate((images or [])[:30], 1):
+        remote = str(image.get("url") or "").strip()
+        placeholder = str(image.get("placeholder") or "")
+        if not remote:
+            continue
+        try:
+            if index > 1:
+                time.sleep(0.2)
+            resp = _download_image(remote)
+            resp.raise_for_status()
+            if len(resp.content) > 25 * 1024 * 1024:
+                raise RuntimeError("图片超过 25MB")
+
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            ext = IMAGE_EXTS.get(ctype) or Path(urlparse(remote).path).suffix.lower()
+            if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+                ext = ".jpg"
+            name = f"{prefix}-{index:02d}{ext}"
+            path = folder / name
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_bytes(resp.content)
+            os.replace(tmp, path)
+
+            alt = re.sub(r"[\[\]\r\n]", " ", str(image.get("alt") or "图片")).strip()[:80] or "图片"
+            markdown = f"![{alt}](images/{name})"
+            if placeholder and placeholder in text:
+                text = text.replace(placeholder, markdown)
+            else:
+                pending.append(markdown)
+            saved += 1
+            saved_paths.append(path)
+        except Exception:  # noqa: BLE001
+            failed += 1
+            if placeholder:
+                text = text.replace(placeholder, "")
+
+    # 没有对应占位符的图（普通推文）统一放在文末
+    if pending:
+        text = text.rstrip() + "\n\n## 图片\n\n" + "\n\n".join(pending) + "\n"
+    # 图片下载失败时不要把裸占位符留在正文里
+    text = re.sub(r"\{\{IMG:\d+\}\}", "", text)
+    return text, saved, failed, saved_paths
 
 
 def save_file(kb, filename, data: bytes, rel_dir="002-references/files"):
@@ -174,11 +273,12 @@ def _push(kb):
         pass
 
 
-def git_commit(kb, path, title):
+def git_commit(kb, path, title, extra_paths=None):
     with _GIT_LOCK:
         if not (kb / ".git").exists():
             return False
-        subprocess.run(["git", "-C", str(kb), "add", "--", str(path)],
+        paths = [str(path)] + [str(p) for p in (extra_paths or [])]
+        subprocess.run(["git", "-C", str(kb), "add", "--", *paths],
                        capture_output=True)
         r = subprocess.run(
             ["git", "-C", str(kb), "commit", "-m", f"add: {title}"],

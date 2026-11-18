@@ -107,7 +107,10 @@ def process(url, kb):
 
     data = extract.fetch(url)
     text = data["text"].strip()
-    if len(text) < 50:
+    extra = dict(data.get("extra") or {})
+    images = extra.pop("images", None)
+
+    if len(text) < 50 and not images:
         raise RuntimeError(f"正文只有 {len(text)} 字，判定为抓取失败")
 
     meta = {
@@ -116,18 +119,28 @@ def process(url, kb):
         "source": data["source"],
         "author": (data["author"] or "")[:80],
         "fetched_at": store.now_iso(),
-        "fetched_via": data["extra"].get("extractor", ""),
+        "fetched_via": extra.get("extractor", ""),
         "chars": len(text),
     }
-    if len(text) < (80 if data["source"] == "weibo" else 300):
+    if len(text) < (80 if data["source"] == "weibo" else 300) and not images:
         meta["incomplete"] = True          # 大概率被反爬截断了，回头需要人工补
 
-    for key, value in data["extra"].items():
+    for key, value in extra.items():
         if key not in meta and key != "extractor" and value not in (None, ""):
             meta[key] = value
 
+    image_paths = []
+    if images:
+        text, saved, failed, image_paths = store.attach_images(
+            kb, data["source"], meta["url"], text, images,
+        )
+        if saved:
+            meta["images"] = saved
+        if failed:
+            meta["images_failed"] = failed
+
     path = store.write_note(kb, meta, text)
-    store.git_commit(kb, path, meta["title"])
+    store.git_commit(kb, path, meta["title"], extra_paths=image_paths)
     return "ok", meta, path
 
 

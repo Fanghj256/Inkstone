@@ -244,7 +244,7 @@ uv run inbox.py
 
 | 来源 | 走什么 | 坑 |
 |---|---|---|
-| X 推文/长文 | ego-browser 真浏览器 | 必须登录；长文正文在 `twitterArticleReadView` 里 |
+| X 推文/长文 | `fxtwitter` 优先，ego-browser 兜底 | 公开推文不需要登录；接口拿不到全文时再走浏览器。图片会下载到 `raw/x/images/`，文章图按原位置插入，推文图放文末；每条最多 `X_MAX_IMAGES`（默认 24）张 |
 | GitHub 仓库/issue/PR | `gh api` | 需要 `gh auth login`；比爬页面稳得多 |
 | 知乎 | ego-browser 真浏览器 | 官方开放平台只返回摘要，存不了原文，所以走浏览器；要先点开"阅读全文"，否则只抓到前几段 |
 | 微信公众号 | requests + trafilatura | 静态页，最好抓的一类 |
