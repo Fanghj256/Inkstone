@@ -1,5 +1,7 @@
 # inkstone
 
+**中文** | [English](README.en.md)
+
 > 砚台。磨墨的地方，记录开始的地方。
 
 手机分享一条链接 → 抓成原文 → 落进本地 Markdown → 自动 git 存档 → 回你一条"已入库"。
