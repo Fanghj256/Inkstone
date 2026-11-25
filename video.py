@@ -25,7 +25,7 @@ import tempfile
 import wave
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import cv2
 import numpy as np
@@ -104,6 +104,23 @@ def resolve_url(url):
     """
     parsed = urlparse(url)
     host = (parsed.netloc or "").lower().split(":")[0]
+
+    if host in ("b23.tv", "www.b23.tv"):
+        try:
+            resp = requests.get(
+                url,
+                headers={"User-Agent": MOBILE_UA, "Referer": "https://www.bilibili.com/"},
+                proxies=_requests_proxies(), timeout=30, allow_redirects=True,
+            )
+        except requests.RequestException as exc:
+            raise RuntimeError(f"b23 短链展开失败：{exc}") from exc
+        match = re.search(r"/video/(BV[0-9A-Za-z]+)", resp.url)
+        if not match:
+            raise RuntimeError("b23 短链没解析出 BV 号，链接可能失效")
+        page = (parse_qs(urlparse(resp.url).query).get("p") or ["1"])[0]
+        suffix = f"?p={page}" if page not in ("", "1") else ""
+        return f"https://www.bilibili.com/video/{match.group(1)}/{suffix}"
+
     if "douyin" not in host:
         return url
 
