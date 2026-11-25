@@ -325,14 +325,19 @@ def start(kb):
         .build()
     )
 
-    # 补收放后台：积压十几条视频时，不能把实时长连接一起拖住
-    def _backfill_job():
-        try:
-            backfill(kb)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[feishu] 补收跳过：{exc}", flush=True)
+    # 长连接会偶发 keepalive 超时且不自动恢复；用历史轮询兜底。
+    # 长连接正常时 _seen 会去重，不会重复处理同一条消息。
+    interval = max(20, int(os.environ.get("FEISHU_POLL_SECONDS", "60") or 60))
 
-    threading.Thread(target=_backfill_job, daemon=True, name="feishu-backfill").start()
+    def _poll_job():
+        while True:
+            try:
+                backfill(kb)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[feishu] 轮询跳过：{exc}", flush=True)
+            time.sleep(interval)
+
+    threading.Thread(target=_poll_job, daemon=True, name="feishu-poll").start()
 
     while True:
         try:

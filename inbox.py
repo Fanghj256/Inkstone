@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -295,12 +296,49 @@ def _delayed_summary(kb):
     notify_failed(kb)
 
 
+def _proxy_port():
+    """本机代理是否起来了；Clash 新老版本端口都认。"""
+    for port in (7897, 10808, 7890):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return port
+        except OSError:
+            continue
+    return None
+
+
+def _telegram_supervisor(kb):
+    """没有代理时静默等待；Clash/代理起来后自动接上 Telegram 并补收。"""
+    while True:
+        port = _proxy_port()
+        if not port:
+            time.sleep(20)
+            continue
+        proxy = f"http://127.0.0.1:{port}"
+        os.environ["PROXY"] = proxy
+        os.environ["HTTP_PROXY"] = proxy
+        os.environ["HTTPS_PROXY"] = proxy
+        print(f"[telegram] 检测到代理 {port}，开始连接并补收…", flush=True)
+        try:
+            _serve(kb)
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[telegram] 代理模式异常：{exc}，30 秒后重试", flush=True)
+            time.sleep(30)
+
+
 def run_bot():
     """守护外壳：进程内任何异常都不退出，30 秒后重来。开机自启靠它兜底。"""
     kb = kb_root()
 
+    feishu_enabled = (
+        bool(os.environ.get("FEISHU_APP_ID", "").strip())
+        and os.environ.get("FEISHU_ENABLED", "1").strip() != "0"
+    )
+
     # 飞书通道和 Telegram 并行跑，两个入口共用同一套抓取与落盘
-    if os.environ.get("FEISHU_APP_ID", "").strip():
+    if feishu_enabled:
         try:
             import feishu
             threading.Thread(
@@ -312,10 +350,28 @@ def run_bot():
 
     threading.Thread(target=_delayed_summary, args=(kb,), daemon=True).start()
 
+    telegram_enabled = os.environ.get("TELEGRAM_ENABLED", "1").strip() != "0"
+    if not telegram_enabled:
+        if not feishu_enabled:
+            sys.exit("`.env` 里 Telegram 和飞书都被禁用了，没有可启动的通道。")
+        print("[telegram] 已禁用（TELEGRAM_ENABLED=0），只跑飞书通道", flush=True)
+        while True:
+            time.sleep(3600)
+
     if not os.environ.get("TOKEN", "").strip():
-        if not os.environ.get("FEISHU_APP_ID", "").strip():
-            sys.exit("`.env` 里既没有 TOKEN，也没有 FEISHU_APP_ID，没有可启动的通道。")
+        if not feishu_enabled:
+            sys.exit("`.env` 里没有 TOKEN，也没有启用飞书，没有可启动的通道。")
         print("[telegram] 未配置 TOKEN，只跑飞书通道", flush=True)
+        while True:
+            time.sleep(3600)
+
+    # 公司网不开 Clash 时 PROXY 留空：不撞墙，安静等代理；
+    # 换到别的 WiFi 并打开 Clash 后自动接上，补收 Telegram 队列。
+    if not os.environ.get("PROXY", "").strip():
+        threading.Thread(
+            target=_telegram_supervisor, args=(kb,), daemon=True, name="tg-supervisor",
+        ).start()
+        print("[telegram] 无代理，等待 Clash/代理启动…", flush=True)
         while True:
             time.sleep(3600)
 

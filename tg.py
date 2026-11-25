@@ -14,19 +14,31 @@ def load_env(path=None):
     if not env_file.exists():
         sys.exit(f"缺少 {env_file}。先复制 .env.example 再填。")
 
+    values = {}
     for raw in env_file.read_text(encoding="utf-8-sig").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        values[key.strip()] = value.strip().strip('"').strip("'")
 
-    # requests、gh 这些第三方工具只认标准的 HTTP(S)_PROXY，不认我们自己起的 PROXY。
-    # 不导出的话，Telegram 走代理，抓正文却直连，被墙的站就会超时。
-    proxy = os.environ.get("PROXY", "").strip()
+    for key, value in values.items():
+        os.environ.setdefault(key, value)
+
+    # requests、gh、飞书 SDK 这些第三方工具只认标准的 HTTP(S)_PROXY。
+    # 系统里可能残留旧端口（比如 10808），这里以 .env 的 PROXY 为准强制覆盖。
+    proxy = (values.get("PROXY") or "").strip()
     if proxy:
-        os.environ.setdefault("HTTP_PROXY", proxy)
-        os.environ.setdefault("HTTPS_PROXY", proxy)
+        os.environ["PROXY"] = proxy
+        os.environ["HTTP_PROXY"] = proxy
+        os.environ["HTTPS_PROXY"] = proxy
+    else:
+        # 公司网直连模式：连系统里残留的 http(s)_proxy 也要清掉，
+        # 否则 requests / 飞书 SDK 还会去连一个已经停掉的代理。
+        os.environ["PROXY"] = ""
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                    "http_proxy", "https_proxy", "all_proxy"):
+            os.environ.pop(key, None)
 
 
 def proxies():

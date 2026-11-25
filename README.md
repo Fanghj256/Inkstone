@@ -411,6 +411,20 @@ transcript.md / transcript.txt / note.html / frames/ / meta.json
 
 ---
 
+## 公司网 / 家庭网切换
+
+公司网不允许开代理时：
+
+```dotenv
+PROXY=
+TELEGRAM_ENABLED=1
+FEISHU_ENABLED=0
+```
+
+bot 会静默等待，不连 Telegram，也不会撞墙。X / fxtwitter / GitHub 可以直连；Telegram 和 HuggingFace 会被墙。
+
+换到别的 WiFi 并打开 Clash 后，bot 会在 20 秒内检测到本机 7897/10808 代理，自动恢复 Telegram，并补收队列里 **24 小时内**的消息；超过 24 小时 Telegram 服务端会丢弃，需要重发。不需要改 `.env`；Clash 服务已改成手动启动，需要手动开。
+
 ## 踩过的坑
 
 这些都是真实发生过的，写下来省得你重踩：
@@ -418,7 +432,7 @@ transcript.md / transcript.txt / note.html / frames/ / meta.json
 **1. 代理只给了 Telegram，忘了抓取。**
 `.env` 里的 `PROXY` 一开始只被 Telegram 收发用，`requests` 和 `gh` 都在直连，结果
 HuggingFace 和 GitHub API 全部超时。修复方式是在 `load_env()` 里把 `PROXY` 同时导出成
-`HTTP_PROXY` / `HTTPS_PROXY`，让所有走标准库的请求都自动带上。
+`HTTP_PROXY` / `HTTPS_PROXY`，并且以 `.env` 的 `PROXY` 为准，覆盖系统里残留的旧端口。
 
 **2. 回执超时 ≠ 没入库。**
 有一次抓取和 commit 都成功了，但 Telegram 回执发送超时，界面上什么都没显示。
@@ -531,6 +545,8 @@ python manage.py install-hooks                    # 启用 raw 只读钩子
 | 知乎只抓到几百字 | 没登录，或那条回答本身很短 |
 | `409 Conflict` | 有两个 inbox.py 在同时收消息 |
 | `ConnectTimeout` / `TLS handshake timeout` | 代理没起来，或 `.env` 里的 `PROXY` 不通 |
+| 日志一直“连不上代理” | 先看 Clash Verge 是否在运行；它当前混合端口是 **7897**，改端口后同步 `.env` 的 `PROXY` |
+| 公司网不能开梯子 | `.env` 设 `PROXY=`、`FEISHU_ENABLED=0`；bot 静默等待，连上别的 WiFi + Clash 后自动恢复 Telegram |
 | 抓到的 X 是登录页 | ego 浏览器里没有 X 的登录态，手动登录一次 |
 | 视频转写很慢 | CPU 跑 Whisper，20 分钟视频约 10–20 分钟，属正常 |
 
