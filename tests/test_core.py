@@ -13,10 +13,7 @@ sys.path.insert(0, str(ROOT))
 import manage  # noqa: E402
 import store  # noqa: E402
 
-try:
-    import channels  # noqa: E402
-except Exception:  # 没装视频依赖时跳过通道测试
-    channels = None
+import channels  # noqa: E402
 
 
 class StoreTest(unittest.TestCase):
@@ -61,7 +58,6 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(path.name, "evil.md")
 
 
-@unittest.skipIf(channels is None, "视频依赖未安装")
 class ChannelTest(unittest.TestCase):
     class Fake:
         name = "fake"

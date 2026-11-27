@@ -449,7 +449,7 @@ Items in `.env`:
 |---|---|
 | `TOKEN` | Telegram bot token; leave empty if you only run Feishu |
 | `PROXY` | proxy address, shared by Telegram and fetching |
-| `CHAT_ID` | conversation id for notifications to yourself |
+| `CHAT_ID` | Telegram chat ID allowed to submit items and receive notifications. When unset, the bot logs the chat ID without saving the message. |
 | `FEISHU_APP_ID` | Feishu custom app App ID; the Feishu channel starts only when filled |
 | `FEISHU_APP_SECRET` | Feishu custom app App Secret |
 | `KB_ROOT` | knowledge base root directory |

@@ -46,24 +46,42 @@ def proxies():
     return {"http": p, "https": p} if p else None
 
 
+def _request(method, url, **kwargs):
+    try:
+        return requests.request(method, url, proxies=proxies(), **kwargs)
+    except requests.exceptions.ProxyError:
+        raise ConnectionError("连不上 Telegram 代理") from None
+    except requests.exceptions.Timeout:
+        raise ConnectionError("Telegram 请求超时") from None
+    except requests.exceptions.RequestException:
+        raise ConnectionError("Telegram 网络错误") from None
+
+
+def _result(response, method):
+    try:
+        body = response.json()
+    except ValueError:
+        raise RuntimeError(f"{method} 返回了无效响应（HTTP {response.status_code}）") from None
+    if not body.get("ok"):
+        code = body.get("error_code")
+        raise RuntimeError(f"{method} 失败：{code if isinstance(code, int) else response.status_code}")
+    return body["result"]
+
+
 def api(method, http_timeout=40, **params):
     """调 Bot API。params 里的 timeout 是长轮询等待，不是 HTTP 超时。"""
     token = os.environ["TOKEN"]
     url = f"https://api.telegram.org/bot{token}/{method}"
-    try:
-        resp = requests.post(url, json=params, proxies=proxies(), timeout=http_timeout)
-    except requests.exceptions.ProxyError as exc:
-        # 代理还没起来是常态（开机自启时尤其常见），交给上层重试，不要直接退出
-        raise ConnectionError(f"连不上代理 {os.environ.get('PROXY')}") from exc
-    except requests.exceptions.Timeout as exc:
-        raise ConnectionError("请求超时：代理不通或网络抖动") from exc
-    except requests.exceptions.RequestException as exc:
-        raise ConnectionError(f"网络错误：{exc}") from exc
+    return _result(_request("POST", url, json=params, timeout=http_timeout), method)
 
-    body = resp.json()
-    if not body.get("ok"):
-        raise RuntimeError(f"{method} 失败：{body.get('error_code')} {body.get('description')}")
-    return body["result"]
+
+def download(file_id):
+    info = api("getFile", file_id=file_id)
+    url = f"https://api.telegram.org/file/bot{os.environ['TOKEN']}/{info['file_path']}"
+    response = _request("GET", url, timeout=120)
+    if not response.ok:
+        raise RuntimeError(f"Telegram 文件下载失败（HTTP {response.status_code}）")
+    return response.content
 
 
 def send(text, chat_id=None):
@@ -83,16 +101,10 @@ def send_document(path, chat_id=None, caption=None):
     url = f"https://api.telegram.org/bot{token}/sendDocument"
     path = Path(path)
     with path.open("rb") as handle:
-        resp = requests.post(
-            url,
+        resp = _request(
+            "POST", url,
             data={"chat_id": int(cid), "caption": (caption or "")[:1024]},
             files={"document": (path.name, handle)},
-            proxies=proxies(),
             timeout=300,
         )
-    body = resp.json()
-    if not body.get("ok"):
-        raise RuntimeError(
-            f"sendDocument 失败：{body.get('error_code')} {body.get('description')}"
-        )
-    return body["result"]
+    return _result(resp, "sendDocument")

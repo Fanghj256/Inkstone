@@ -13,6 +13,8 @@ from pathlib import Path
 
 import requests
 
+from store import atomic_write_text
+
 BASE = "https://open.feishu.cn/open-apis"
 _seen = set()
 _seen_lock = threading.Lock()
@@ -142,10 +144,7 @@ def _load_state():
 
 
 def _save_state(state):
-    try:
-        STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:  # noqa: BLE001
-        pass
+    atomic_write_text(STATE_FILE, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def _list_chats():
@@ -167,22 +166,34 @@ def _list_chats():
 
 
 def _history(chat_id, start_ts, end_ts):
-    r = _session().get(
-        f"{BASE}/im/v1/messages",
-        params={
-            "container_id_type": "chat",
-            "container_id": chat_id,
-            "start_time": str(int(start_ts)),
-            "end_time": str(int(end_ts)),
-            "sort_type": "ByCreateTimeAsc",
-            "page_size": 50,
-        },
-        headers={"Authorization": f"Bearer {tenant_token()}"}, timeout=30,
-    ).json()
-    if r.get("code") != 0:
-        print(f"[feishu] 拉历史失败 {r.get('code')} {r.get('msg')}", flush=True)
-        return []
-    return (r.get("data") or {}).get("items") or []
+    params = {
+        "container_id_type": "chat",
+        "container_id": chat_id,
+        "start_time": str(int(start_ts)),
+        "end_time": str(int(end_ts)),
+        "sort_type": "ByCreateTimeAsc",
+        "page_size": 50,
+    }
+    messages, seen_tokens = [], set()
+    with _session() as session:
+        while True:
+            response = session.get(
+                f"{BASE}/im/v1/messages", params=dict(params),
+                headers={"Authorization": f"Bearer {tenant_token()}"}, timeout=30,
+            )
+            response.raise_for_status()
+            body = response.json()
+            if body.get("code") != 0:
+                raise RuntimeError(f"拉历史失败 {body.get('code')} {body.get('msg')}")
+            data = body.get("data") or {}
+            messages.extend(data.get("items") or [])
+            if not data.get("has_more"):
+                return messages
+            token = data.get("page_token")
+            if not token or token in seen_tokens:
+                raise RuntimeError("飞书历史分页标记缺失或重复")
+            seen_tokens.add(token)
+            params["page_token"] = token
 
 
 def backfill(kb):
@@ -199,7 +210,13 @@ def backfill(kb):
             continue
         since = int(state.get(chat_id, now - 86400))
 
-        for m in _history(chat_id, since, now):
+        try:
+            messages = _history(chat_id, since, now)
+        except (requests.RequestException, RuntimeError) as exc:
+            print(f"[feishu] 补收历史失败，保留原进度：{exc}", flush=True)
+            continue
+
+        for m in messages:
             mid = m.get("message_id")
             sender = (m.get("sender") or {}).get("sender_type")
             if not mid or sender == "app":
@@ -300,7 +317,7 @@ def start(kb):
     def on_message(data: P2ImMessageReceiveV1) -> None:
         msg = data.event.message
         # 不要处理机器人自己发的回执/文件，否则会自己回自己
-        if getattr(getattr(msg, "sender", None), "sender_type", "") == "app":
+        if getattr(data.event.sender, "sender_type", "") == "app":
             return
         mid = msg.message_id
         with _seen_lock:

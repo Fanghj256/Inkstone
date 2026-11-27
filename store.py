@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -61,6 +62,31 @@ def atomic_write_text(path, content):
     tmp.write_text(content, encoding="utf-8")
     os.replace(tmp, path)
     return path
+
+
+def _save_new_file(path, data):
+    """先写完再发布。遇到同名文件时追加编号，保留原文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as handle:
+            pending = Path(handle.name)
+            handle.write(data)
+        candidate = path
+        number = 1
+        while True:
+            try:
+                if os.name == "nt":
+                    pending.rename(candidate)
+                else:
+                    os.link(pending, candidate)
+                return candidate
+            except FileExistsError:
+                number += 1
+                candidate = path.with_name(f"{path.stem}-{number}{path.suffix}")
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
 
 
 def dump_frontmatter(meta):
@@ -191,30 +217,22 @@ def attach_images(kb, source, url, text, images):
 
 def save_file(kb, filename, data: bytes, rel_dir="002-references/files"):
     folder = kb / rel_dir
-    folder.mkdir(parents=True, exist_ok=True)
     # 只取文件名本身，挡掉 `..\..\x` 这类上传名
     safe = Path(filename or "").name
     safe = re.sub(r'[\\/:*?"<>|]', "_", safe).strip()
     if safe in ("", ".", ".."):
         safe = "unnamed"
-    path = folder / safe
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
-    return path
+    return _save_new_file(folder / safe, data)
 
 
 def write_simple(kb, rel_dir, title_hint, meta, body):
     """写一篇没有 URL 的 markdown（随手记、笔记、转写稿）。"""
     folder = kb / rel_dir
-    folder.mkdir(parents=True, exist_ok=True)
-
     stamp = datetime.now(CST).strftime("%Y%m%d-%H%M%S")
     hint = slugify(title_hint or "", 30) or "note"
     path = folder / f"{stamp}-{hint}.md"
 
-    atomic_write_text(path, md_document(meta, body))
-    return path
+    return _save_new_file(path, md_document(meta, body).encode("utf-8"))
 
 
 def save_failure(kb, url, error):
@@ -238,14 +256,16 @@ def git_move(kb, src, dst, message):
         dst.parent.mkdir(parents=True, exist_ok=True)
         if (kb / ".git").exists():
             r = subprocess.run(
-                ["git", "-C", str(kb), "mv", "--",
+                ["git", "--literal-pathspecs", "-C", str(kb), "mv", "--",
                  str(src.relative_to(kb)), str(dst.relative_to(kb))],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
             )
             if r.returncode == 0:
                 moved = True
                 c = subprocess.run(
-                    ["git", "-C", str(kb), "commit", "-m", message],
+                    ["git", "--literal-pathspecs", "-C", str(kb), "commit",
+                     "--only", "-m", message, "--",
+                     src.relative_to(kb).as_posix(), dst.relative_to(kb).as_posix()],
                     capture_output=True,
                 )
                 committed = c.returncode == 0
@@ -277,11 +297,14 @@ def git_commit(kb, path, title, extra_paths=None):
     with _GIT_LOCK:
         if not (kb / ".git").exists():
             return False
-        paths = [str(path)] + [str(p) for p in (extra_paths or [])]
-        subprocess.run(["git", "-C", str(kb), "add", "--", *paths],
-                       capture_output=True)
+        paths = [Path(p).absolute().relative_to(kb.absolute()).as_posix()
+                 for p in [path, *(extra_paths or [])]]
+        command = ["git", "--literal-pathspecs", "-C", str(kb)]
+        added = subprocess.run([*command, "add", "--", *paths], capture_output=True)
+        if added.returncode != 0:
+            return False
         r = subprocess.run(
-            ["git", "-C", str(kb), "commit", "-m", f"add: {title}"],
+            [*command, "commit", "--only", "-m", f"add: {title}", "--", *paths],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         ok = r.returncode == 0

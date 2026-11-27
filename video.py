@@ -27,15 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import cv2
-import numpy as np
 import requests
-import yt_dlp
-
-try:
-    from zhconv import convert as _zh_convert
-except ImportError:  # 可选：没装就保留模型原样
-    _zh_convert = None
 
 import store
 
@@ -202,6 +194,13 @@ def _join(a, b):
 # --------------------------------------------------------------------------
 
 def metadata(url):
+    try:
+        import yt_dlp
+    except ModuleNotFoundError as exc:
+        if exc.name != "yt_dlp":
+            raise
+        raise RuntimeError("视频处理需要可选依赖：uv sync --extra video") from exc
+
     url = resolve_url(url)
     try:
         with yt_dlp.YoutubeDL(_ydl_opts(skip_download=True)) as ydl:
@@ -351,6 +350,8 @@ def parse_subtitle(path):
 
 
 def download_subtitles(url, workdir):
+    import yt_dlp
+
     opts = _ydl_opts(
         skip_download=True,
         writesubtitles=True,
@@ -388,6 +389,8 @@ def download_subtitles(url, workdir):
 # --------------------------------------------------------------------------
 
 def download_video(url, duration, workdir):
+    import yt_dlp
+
     height = 720 if duration <= 5400 else 480
     opts = _ydl_opts(
         format=f"bv*[height<={height}]+ba/b[height<={height}]/b",
@@ -425,6 +428,13 @@ def _whisper_model():
 
 
 def transcribe(video_path, workdir):
+    import numpy as np
+
+    try:
+        from zhconv import convert as _zh_convert
+    except ImportError:
+        _zh_convert = None
+
     audio_path = workdir / "audio.wav"
     _run([
         "ffmpeg", "-hide_banner", "-y", "-i", str(video_path),
@@ -614,11 +624,16 @@ def _ocr_engine():
 
 def _imread(path):
     """Windows 下 cv2.imread 读不了中文路径，用 fromfile + imdecode。"""
+    import cv2
+    import numpy as np
+
     data = np.fromfile(str(path), dtype=np.uint8)
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
 
 
 def _dhash(img):
+    import cv2
+
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     small = cv2.resize(gray, (9, 8), interpolation=cv2.INTER_AREA)
     diff = small[:, 1:] > small[:, :-1]
@@ -630,6 +645,9 @@ def _hamming(a, b):
 
 
 def score_frames(rows):
+    import cv2
+    import numpy as np
+
     engine = _ocr_engine()
     prev_small = None
     out = []
@@ -868,6 +886,8 @@ def build_markdown(meta, paragraphs, frames):
 
 def _html_image(path, max_width, quality):
     """note.html 里放压缩预览，不重复存一份全尺寸原图。"""
+    import cv2
+
     img = _imread(path)
     if img is None:
         return base64.b64encode(path.read_bytes()).decode("ascii")
@@ -957,7 +977,9 @@ async function copyAll() {{
 """
 
 
-def _write_outputs(kb, final, meta, paragraphs, frames):
+def _write_outputs(final, meta, paragraphs, frames):
+    import cv2
+
     frames_dir = final / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1223,7 +1245,19 @@ def process(url, kb, progress=None):
             "candidates": len(scored),
             "frames": len(selected),
         }
-        meta = _write_outputs(kb, final, meta, paragraphs, selected)
+        video_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix=".inkstone-video-", suffix=".tmp", dir=video_root.parent,
+        ) as staging:
+            bundle = Path(staging) / folder_name
+            meta = _write_outputs(bundle, meta, paragraphs, selected)
+            try:
+                bundle.rename(final)
+            except OSError:
+                existing_meta = final / "meta.json"
+                if not existing_meta.is_file():
+                    raise
+                return "skip", json.loads(existing_meta.read_text(encoding="utf-8")), final
         store.git_commit(kb, final, title)
         return "ok", meta, final
 

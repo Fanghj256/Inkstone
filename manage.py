@@ -37,7 +37,7 @@ def kb_root(value=None):
 
 def git(kb, *args):
     return subprocess.run(
-        ["git", "-C", str(kb), *args],
+        ["git", "--literal-pathspecs", "-C", str(kb), *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
 
@@ -111,9 +111,13 @@ def cmd_drop(args):
         sys.exit(f"git rm 失败：{(r.stderr or r.stdout).strip()}")
 
     log = append_drop_log(kb, rel, title, args.reason)
-    git(kb, "add", "--", log.relative_to(kb).as_posix())
+    log_rel = log.relative_to(kb).as_posix()
+    added = git(kb, "add", "--", log_rel)
+    if added.returncode != 0:
+        sys.exit(f"暂存删除记录失败：{(added.stderr or added.stdout).strip()}")
 
-    c = git(kb, "commit", "--no-verify", "-m", f"drop: {title}")
+    c = git(kb, "commit", "--only", "--no-verify", "-m", f"drop: {title}",
+            "--", rel.as_posix(), log_rel)
     if c.returncode != 0:
         print((c.stderr or c.stdout).strip())
         sys.exit("提交失败；删除和日志已经暂存，修好后手动 commit。")
@@ -161,8 +165,13 @@ def _rebuild_one(kb, folder):
     html = video.build_html(meta, paragraphs, meta.get("frame_list") or [])
     store.atomic_write_text(folder / "note.html", html)
 
-    git(kb, "add", "--", (folder / "note.html").relative_to(kb).as_posix())
-    c = git(kb, "commit", "--no-verify", "-m", f"chore: 重压 {meta.get('title', folder.name)} 的 note.html")
+    rel = (folder / "note.html").relative_to(kb).as_posix()
+    added = git(kb, "add", "--", rel)
+    if added.returncode != 0:
+        print((added.stderr or added.stdout).strip())
+        return False
+    c = git(kb, "commit", "--only", "--no-verify", "-m",
+            f"chore: 重压 {meta.get('title', folder.name)} 的 note.html", "--", rel)
     if c.returncode != 0:
         print((c.stderr or c.stdout).strip())
         return False

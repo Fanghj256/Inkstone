@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import channels
 import store
@@ -135,21 +136,24 @@ def handle_document(msg, kb, rel_dir=None):
     if size > 19 * 1024 * 1024:
         return f"⚠️ 文件 {size / 1048576:.1f} MB，超过 bot 的 20MB 下载上限。改走本地目录或网盘。"
 
-    info = tg.api("getFile", file_id=doc["file_id"])
-    token = os.environ["TOKEN"]
-    url = f"https://api.telegram.org/file/bot{token}/{info['file_path']}"
-    resp = tg.requests.get(url, proxies=tg.proxies(), timeout=120)
-    resp.raise_for_status()
+    data = tg.download(doc["file_id"])
 
     folder = rel_dir or "002-references/files"
-    path = store.save_file(kb, doc.get("file_name", "unnamed"), resp.content, folder)
+    path = store.save_file(kb, doc.get("file_name", "unnamed"), data, folder)
     store.git_commit(kb, path, f"file: {path.name}")
     remember_file(msg["chat"]["id"], doc, path)
-    return f"✅ 文件已存入 {folder}\n{path.name}\n{len(resp.content)} 字节"
+    return f"✅ 文件已存入 {folder}\n{path.name}\n{len(data)} 字节"
 
 
 def handle_message(msg, kb):
     chat_id = msg["chat"]["id"]
+    allowed_chat = os.environ.get("CHAT_ID", "").strip()
+    if not allowed_chat:
+        print(f"[telegram] 待配置 CHAT_ID：{chat_id}（消息未处理）", flush=True)
+        return
+    if str(chat_id) != allowed_chat:
+        return
+
     text = (msg.get("text") or msg.get("caption") or "").strip()
     channel = channels.TelegramChannel()
 
@@ -230,26 +234,55 @@ def handle_message(msg, kb):
     return None
 
 
-def _serve(kb):
-    me = tg.api("getMe")
-    print(f"[{time.strftime('%H:%M:%S')}] 收件箱已启动 @{me.get('username')}，Ctrl+C 退出。", flush=True)
-
+def _serve(kb, auto_proxy=False):
+    """验证 Telegram 连接并长轮询。在自动模式下，切换代理时保留 offset。"""
+    started = False
     offset = 0
+    failed_ports = set()
     while True:
         try:
+            if not started:
+                me = tg.api("getMe")
+                print(f"[{time.strftime('%H:%M:%S')}] 收件箱已启动 @{me.get('username')}，Ctrl+C 退出。", flush=True)
+                started = True
+                failed_ports.clear()
+                continue
+
             updates = tg.api(
                 "getUpdates", http_timeout=60, timeout=35,
                 offset=offset, allowed_updates=["message", "channel_post"],
             )
         except ConnectionError as exc:
+            if not started and not auto_proxy:
+                raise
+            if auto_proxy:
+                current_port = _proxy_port_from_env()
+                if current_port is not None:
+                    failed_ports.add(current_port)
+                port = _proxy_port(exclude=frozenset(failed_ports))
+                if port is not None:
+                    _set_proxy(_proxy_url(port))
+                    print(
+                        f"[{time.strftime('%H:%M:%S')}] 代理切换 "
+                        f"{current_port or '?'} -> {port}，继续 offset={offset}",
+                        flush=True,
+                    )
+                    continue
+                # 本轮可用端口都试过了，等待后允许重试。
+                failed_ports.clear()
             print(f"[{time.strftime('%H:%M:%S')}] {exc}，10 秒后重试", flush=True)
             time.sleep(10)
             continue
         except RuntimeError as exc:
-            print(f"[{time.strftime('%H:%M:%S')}] 拉取失败：{exc}", flush=True)
+            if not started and not auto_proxy:
+                raise
+            failed_ports.clear()
+            action = "拉取" if started else "启动检查"
+            print(f"[{time.strftime('%H:%M:%S')}] {action}失败：{exc}", flush=True)
             time.sleep(5)
             continue
 
+        failed_ports.clear()
         for u in updates:
             offset = u["update_id"] + 1
             msg = u.get("message") or u.get("channel_post")
@@ -296,9 +329,36 @@ def _delayed_summary(kb):
     notify_failed(kb)
 
 
-def _proxy_port():
-    """本机代理是否起来了；Clash 新老版本端口都认。"""
+def _proxy_url(port):
+    return f"http://127.0.0.1:{port}"
+
+
+def _set_proxy(proxy):
+    """PROXY 是给 requests/tg 用的；HTTP(S)_PROXY 给 gh/git 等子进程。"""
+    os.environ["PROXY"] = proxy
+    os.environ["HTTP_PROXY"] = proxy
+    os.environ["HTTPS_PROXY"] = proxy
+
+
+def _proxy_port_from_env():
+    """当前 PROXY 里的本机端口；解析不了就当作没匹配到。"""
+    raw = os.environ.get("PROXY", "").strip()
+    if not raw:
+        return None
+    try:
+        return urlparse(raw).port
+    except ValueError:
+        return None
+
+
+def _proxy_port(exclude=()):
+    """本机代理是否起来了；Clash 新老版本端口都认。
+
+    exclude 用于连接失败后的重新探测：跳过本轮已失败的端口。
+    """
     for port in (7897, 10808, 7890):
+        if port in exclude:
+            continue
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=1):
                 return port
@@ -314,13 +374,10 @@ def _telegram_supervisor(kb):
         if not port:
             time.sleep(20)
             continue
-        proxy = f"http://127.0.0.1:{port}"
-        os.environ["PROXY"] = proxy
-        os.environ["HTTP_PROXY"] = proxy
-        os.environ["HTTPS_PROXY"] = proxy
+        _set_proxy(_proxy_url(port))
         print(f"[telegram] 检测到代理 {port}，开始连接并补收…", flush=True)
         try:
-            _serve(kb)
+            _serve(kb, auto_proxy=True)
         except KeyboardInterrupt:
             raise
         except Exception as exc:  # noqa: BLE001

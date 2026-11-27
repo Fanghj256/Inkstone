@@ -423,7 +423,7 @@ FEISHU_ENABLED=0
 
 bot 会静默等待，不连 Telegram，也不会撞墙。X / fxtwitter / GitHub 可以直连；Telegram 和 HuggingFace 会被墙。
 
-换到别的 WiFi 并打开 Clash 后，bot 会在 20 秒内检测到本机 7897/10808 代理，自动恢复 Telegram，并补收队列里 **24 小时内**的消息；超过 24 小时 Telegram 服务端会丢弃，需要重发。不需要改 `.env`；Clash 服务已改成手动启动，需要手动开。
+换到别的 WiFi 并打开 Clash 后，bot 会在 20 秒内检测到本机 7897/10808 代理，自动恢复 Telegram，并补收队列里 **24 小时内**的消息；超过 24 小时 Telegram 服务端会丢弃，需要重发。Clash 如果换了本地端口，连接失败后也会自动重新探测并切到新端口，不需要重启 bot。不需要改 `.env`；Clash 服务已改成手动启动，需要手动开。
 
 ## 踩过的坑
 
@@ -491,7 +491,7 @@ git -C "D:\my-kb" push -u origin main
 |---|---|
 | `TOKEN` | Telegram bot token；只跑飞书可留空 |
 | `PROXY` | 代理地址，Telegram 和抓取共用 |
-| `CHAT_ID` | 给你自己发通知用的会话 id |
+| `CHAT_ID` | 允许收件和接收通知的 Telegram 会话 ID；留空时只在日志显示 ID，不入库 |
 | `FEISHU_APP_ID` | 飞书自建应用 App ID；填了才启用飞书通道 |
 | `FEISHU_APP_SECRET` | 飞书自建应用 App Secret |
 | `KB_ROOT` | 知识库根目录 |
