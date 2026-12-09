@@ -1,0 +1,21 @@
+#!/bin/sh
+# Protect 002-references/raw/ as read-only (append-only; blocks modify/delete/rename).
+# Bypass intentionally: ALLOW_RAW_EDIT=1 git commit ...
+
+if [ "${ALLOW_RAW_EDIT:-0}" = "1" ]; then
+    exit 0
+fi
+
+changed=$(git diff --cached --name-status --diff-filter=MDR -- 002-references/raw)
+if [ -n "$changed" ]; then
+    printf '%s\n' "$changed" >&2
+    cat >&2 <<'EOF'
+
+错误：002-references/raw/ 是只读目录（仅允许新增，禁止修改、删除或重命名）。
+- 如需删除 raw 原文并保留审计记录：python manage.py drop <路径|URL> --reason "..."
+- 如确需手动修改并临时绕过检查：ALLOW_RAW_EDIT=1 git commit ...
+EOF
+    exit 1
+fi
+
+exit 0

@@ -266,6 +266,8 @@ def cmd_install_hooks(args):
     hook = kb / ".githooks" / "pre-commit"
     if not hook.exists():
         sys.exit(f"找不到 {hook}；先把这个文件放进知识库。")
+    if os.name != "nt":
+        hook.chmod(hook.stat().st_mode | 0o111)
     r = git(kb, "config", "core.hooksPath", ".githooks")
     if r.returncode != 0:
         sys.exit((r.stderr or r.stdout).strip())
