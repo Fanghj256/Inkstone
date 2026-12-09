@@ -1,6 +1,17 @@
-# inkstone
+<p align="center">
+  <img src="./assets/readme/hero.webp" width="100%" alt="inkstone 砚台 — 手机发链接 → 本地原文 Markdown → Git 自动存档 / Self-hosted inbox for your personal knowledge base">
+</p>
 
-**中文** | [English](README.en.md)
+<p align="center">
+  <a href="https://github.com/Fanghj256/Inkstone/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fanghj256/Inkstone/test.yml?label=Tests&style=flat-square" alt="GitHub Actions Tests"></a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4A7C59?style=flat-square" alt="License MIT"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20%2F%20Cross--platform%20core-525E6B?style=flat-square" alt="Platform Windows / Cross-platform core">
+</p>
+
+<p align="center">
+  <strong>中文</strong> | <a href="README.en.md">English</a>
+</p>
 
 > 砚台。磨墨的地方，记录开始的地方。
 
@@ -24,10 +35,12 @@ the source.
 - [视频流水线：为什么不是"抽几帧"](#视频流水线为什么不是抽几帧)
 - [国内用户：飞书能不能替代 Telegram](#国内用户飞书能不能替代-telegram)
 - [电脑关机了怎么办](#电脑关机了怎么办)
+- [公司网 / 家庭网切换](#公司网--家庭网切换)
 - [踩过的坑](#踩过的坑)
 - [目录结构](#目录结构)
 - [备份到私有仓库](#备份到私有仓库)
 - [配置](#配置)
+- [开发与测试](#开发与测试)
 - [常见问题](#常见问题)
 - [限制](#限制)
 - [缘起与致谢](#缘起与致谢)
@@ -148,7 +161,7 @@ language: TypeScript
 | 要什么 | 什么时候需要 | 怎么装 |
 |---|---|---|
 | Windows 10+ / Python 3.11+ / git | 必需 | 官网 |
-| Telegram bot | 必需 | 找 @BotFather，`/newbot`，拿 token |
+| Telegram bot **或** 飞书自建应用 | 必需（至少开一个通道，也可双通道同开） | Telegram 找 @BotFather `/newbot` 拿 token；只用飞书无需 Telegram 和代理，见[飞书配置](#国内用户飞书能不能替代-telegram) |
 | [ego-browser](https://github.com/citrolabs/ego-lite) | 抓 X、知乎、小红书 | 见项目说明，需先登录对应网站 |
 | [gh](https://cli.github.com/) | 抓 GitHub | 装完 `gh auth login` |
 | ffmpeg | 只有视频需要 | `winget install ffmpeg` 或官网 |
@@ -160,8 +173,8 @@ language: TypeScript
 用 [uv](https://docs.astral.sh/uv/)——一个 Rust 写的 Python 包管理器，装一次，之后一条命令：
 
 ```bash
-git clone <这个仓库>
-cd inkstone
+git clone https://github.com/Fanghj256/Inkstone.git
+cd Inkstone
 
 uv sync                 # 核心
 uv sync --extra video   # 视频（可选）
@@ -178,10 +191,12 @@ pip install -r requirements.txt
 pip install -r requirements-video.txt
 ```
 
-### 2. 建 bot 拿 token
+### 2. 建 bot 拿凭证（Telegram 或飞书二选一）
 
-Telegram 里找 `@BotFather` → `/newbot` → 起名字 → 拿一串
+走 Telegram：找 `@BotFather` → `/newbot` → 起名字 → 拿一串
 `123456789:AAH...`。**这串等于密码，不要发给任何人。**
+
+只走飞书可以跳过这一步，直接看[飞书配置步骤](#配置步骤约-15-分钟)。
 
 ### 3. 填配置
 
@@ -190,8 +205,7 @@ copy .env.example .env
 notepad .env
 ```
 
-至少填 `TOKEN`、`PROXY`、`CHAT_ID`、`KB_ROOT`。`CHAT_ID` 第一次跑起来后，
-给 bot 发一句话，日志里会打印出来。
+Telegram 至少填 `TOKEN`、`PROXY`、`CHAT_ID`、`KB_ROOT`（`CHAT_ID` 第一次跑起来后，给 bot 发一句话，日志里会打印出来）。只跑飞书则填 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`KB_ROOT`，`TOKEN` 和 `PROXY` 留空即可。
 
 ### 4. 建库
 
@@ -423,7 +437,7 @@ FEISHU_ENABLED=0
 
 bot 会静默等待，不连 Telegram，也不会撞墙。X / fxtwitter / GitHub 可以直连；Telegram 和 HuggingFace 会被墙。
 
-换到别的 WiFi 并打开 Clash 后，bot 会在 20 秒内检测到本机 7897/10808 代理，自动恢复 Telegram，并补收队列里 **24 小时内**的消息；超过 24 小时 Telegram 服务端会丢弃，需要重发。Clash 如果换了本地端口，连接失败后也会自动重新探测并切到新端口，不需要重启 bot。不需要改 `.env`；Clash 服务已改成手动启动，需要手动开。
+换到允许代理的网络并按需手动启动你自己的本机代理客户端（如 Clash 等）后，bot 会在 20 秒内自动探测本机常见的本地代理端口（如 `7897` / `10808`），恢复 Telegram 并补收队列里 **24 小时内**的消息；超过 24 小时 Telegram 服务端会丢弃，需要重发。代理客户端如果换了本地端口，连接失败后也会自动重新探测并切到新端口，不需要改 `.env`，也不需要重启 bot。
 
 ## 踩过的坑
 
@@ -458,10 +472,14 @@ HuggingFace 和 GitHub API 全部超时。修复方式是在 `load_env()` 里把
 
 ## 目录结构
 
-```openui-lang
-root = Stack([t])
-t = Table(["目录", "放什么", "谁写"], [["001-inbox/", "随手念头、碎片原话", "你"], ["002-references/raw/", "一手原文，按来源分 x/github/zhihu/wechat/video/web", "程序"], ["002-references/files/", "你直接发过来的 PDF / Word", "程序"], ["002-references/failed/", "抓取失败记录，附 URL 和原因", "程序"], ["003-notes/", "你自己想明白的、准备输出的内容", "你"], ["004-archive/", "已公开发布的内容 + 读者反馈", "你"]])
-```
+| 目录 | 放什么 | 谁写 |
+|---|---|---|
+| `001-inbox/` | 随手念头、碎片原话 | 你 |
+| `002-references/raw/` | 一手原文，按来源分 `x/github/zhihu/wechat/video/web` | 程序 |
+| `002-references/files/` | 你直接发过来的 PDF / Word | 程序 |
+| `002-references/failed/` | 抓取失败记录，附 URL 和原因 | 程序 |
+| `003-notes/` | 你自己想明白的、准备输出的内容 | 你 |
+| `004-archive/` | 已公开发布的内容 + 读者反馈 | 你 |
 
 一句话：**002 是别人说的，003 是你说过的，001 是还没想清楚的，004 是已经说出去的。**
 
@@ -491,10 +509,15 @@ git -C "D:\my-kb" push -u origin main
 |---|---|
 | `TOKEN` | Telegram bot token；只跑飞书可留空 |
 | `PROXY` | 代理地址，Telegram 和抓取共用 |
+| `TELEGRAM_ENABLED` | 是否启用 Telegram 通道，默认 `1`；设 `0` 关闭 |
+| `FEISHU_ENABLED` | 是否启用飞书通道，默认 `1`；设 `0` 关闭 |
 | `CHAT_ID` | 允许收件和接收通知的 Telegram 会话 ID；留空时只在日志显示 ID，不入库 |
 | `FEISHU_APP_ID` | 飞书自建应用 App ID；填了才启用飞书通道 |
 | `FEISHU_APP_SECRET` | 飞书自建应用 App Secret |
+| `FEISHU_POLL_SECONDS` | 飞书兜底轮询群历史的间隔秒数，默认 `60`，最小 `20` |
 | `KB_ROOT` | 知识库根目录 |
+| `AUTO_PUSH` | 每次入库 commit 后是否自动 `git push`，默认 `1`；设 `0` 关闭 |
+| `X_MAX_IMAGES` | 每条 X 推文/长文最多下载的图片数，默认 `24` |
 | `VIDEO_COOKIES` | 浏览器导出的 cookies.txt 路径（B站/抖音） |
 | `VIDEO_COOKIES_FROM_BROWSER` | 直接从浏览器读 cookie，如 `firefox` |
 | `WHISPER_MODEL` | `small`（默认）/ `medium`（更准更慢） |
@@ -545,8 +568,8 @@ python manage.py install-hooks                    # 启用 raw 只读钩子
 | 知乎只抓到几百字 | 没登录，或那条回答本身很短 |
 | `409 Conflict` | 有两个 inbox.py 在同时收消息 |
 | `ConnectTimeout` / `TLS handshake timeout` | 代理没起来，或 `.env` 里的 `PROXY` 不通 |
-| 日志一直“连不上代理” | 先看 Clash Verge 是否在运行；它当前混合端口是 **7897**，改端口后同步 `.env` 的 `PROXY` |
-| 公司网不能开梯子 | `.env` 设 `PROXY=`、`FEISHU_ENABLED=0`；bot 静默等待，连上别的 WiFi + Clash 后自动恢复 Telegram |
+| 日志一直"连不上代理" | 先确认代理客户端已启动，再核对客户端实际的本地端口（常见为 `7897` / `10808` / `7890`），并与 `.env` 里的 `PROXY` 保持一致 |
+| 公司网不能开梯子 | `.env` 设 `PROXY=`、`FEISHU_ENABLED=0`；bot 静默等待，切回可用网络并开启本机代理后自动恢复 Telegram |
 | 抓到的 X 是登录页 | ego 浏览器里没有 X 的登录态，手动登录一次 |
 | 视频转写很慢 | CPU 跑 Whisper，20 分钟视频约 10–20 分钟，属正常 |
 

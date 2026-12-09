@@ -1,6 +1,17 @@
-# inkstone
+<p align="center">
+  <img src="./assets/readme/hero-en.webp" width="100%" alt="inkstone — Self-hosted inbox for your personal knowledge base: Phone link to local verbatim Markdown and automatic git archive">
+</p>
 
-**English** | [中文](README.md)
+<p align="center">
+  <a href="https://github.com/Fanghj256/Inkstone/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fanghj256/Inkstone/test.yml?label=Tests&style=flat-square" alt="GitHub Actions Tests"></a>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square" alt="Python 3.11+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4A7C59?style=flat-square" alt="License MIT"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20%2F%20Cross--platform%20core-525E6B?style=flat-square" alt="Platform Windows / Cross-platform core">
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.md">中文</a>
+</p>
 
 > Inkstone. The stone where ink is ground; where a record begins.
 
@@ -22,6 +33,7 @@ A self-hosted inbox for your personal knowledge base. Send a link from your phon
 - [The video pipeline: why not just grab a few frames](#the-video-pipeline-why-not-just-grab-a-few-frames)
 - [Mainland China users: can Feishu replace Telegram?](#mainland-china-users-can-feishu-replace-telegram)
 - [What happens when the computer is off](#what-happens-when-the-computer-is-off)
+- [Switching between office and home networks](#switching-between-office-and-home-networks)
 - [Pitfalls we hit](#pitfalls-we-hit)
 - [Directory structure](#directory-structure)
 - [Backup to a private repo](#backup-to-a-private-repo)
@@ -147,7 +159,7 @@ An automatic `git commit` runs at the same time. If a fetch or delete goes wrong
 | Requirement | When you need it | How to install |
 |---|---|---|
 | Windows 10+ / Python 3.11+ / git | Required | Official sites |
-| Telegram bot | Required | Ask @BotFather, `/newbot`, get the token |
+| Telegram bot **or** Feishu custom app | Required (at least one channel; both can run together) | For Telegram, ask @BotFather `/newbot` for a token; Feishu-only needs neither Telegram nor a proxy — see [Feishu setup](#mainland-china-users-can-feishu-replace-telegram) |
 | [ego-browser](https://github.com/citrolabs/ego-lite) | X, Zhihu, Xiaohongshu | See its docs; log in to those sites first |
 | [gh](https://cli.github.com/) | GitHub | After install, `gh auth login` |
 | ffmpeg | Video only | `winget install ffmpeg` or the official site |
@@ -159,8 +171,8 @@ An automatic `git commit` runs at the same time. If a fetch or delete goes wrong
 Use [uv](https://docs.astral.sh/uv/) — a Rust-written Python package manager. Install it once, then one command:
 
 ```bash
-git clone <this repo>
-cd inkstone
+git clone https://github.com/Fanghj256/Inkstone.git
+cd Inkstone
 
 uv sync                 # core
 uv sync --extra video   # video (optional)
@@ -177,10 +189,12 @@ pip install -r requirements.txt
 pip install -r requirements-video.txt
 ```
 
-### 2. Create a bot and get a token
+### 2. Create a bot and get credentials (Telegram or Feishu)
 
-In Telegram, find `@BotFather` → `/newbot` → pick a name → get a string like
+For Telegram: find `@BotFather` → `/newbot` → pick a name → get a string like
 `123456789:AAH...`. **That string is a password. Do not send it to anyone.**
+
+If you only use Feishu, skip this step and follow the [Feishu setup steps](#setup-steps-15-minutes).
 
 ### 3. Fill in the configuration
 
@@ -189,7 +203,7 @@ copy .env.example .env
 notepad .env
 ```
 
-At minimum, fill in `TOKEN`, `PROXY`, `CHAT_ID`, and `KB_ROOT`. For `CHAT_ID`, after the first run, send the bot a message and it will be printed in the log.
+For Telegram, fill in at least `TOKEN`, `PROXY`, `CHAT_ID`, and `KB_ROOT` (for `CHAT_ID`, after the first run, send the bot a message and it will be printed in the log). For Feishu only, fill in `FEISHU_APP_ID`, `FEISHU_APP_SECRET`, and `KB_ROOT`, leaving `TOKEN` and `PROXY` empty.
 
 ### 4. Create the knowledge base
 
@@ -240,7 +254,7 @@ There is only one hard design constraint: **no step may modify the original text
 
 | Source | How it is fetched | Gotchas |
 |---|---|---|
-| X posts/long-form | real browser via ego-browser | login required; long-form body lives in `twitterArticleReadView` |
+| X posts/long-form | `fxtwitter` first, ego-browser fallback | public posts need no login; falls back to the browser when the API doesn't return full text. Images are downloaded to `raw/x/images/` (inline for articles, appended for posts; up to `X_MAX_IMAGES`, default 24) |
 | GitHub repo/issue/PR | `gh api` | needs `gh auth login`; far more stable than scraping |
 | Zhihu | real browser via ego-browser | the official API returns summaries only, so it uses a browser; click "read full text" first or you only get the first paragraphs |
 | WeChat official accounts | requests + trafilatura | static pages, the easiest kind |
@@ -391,6 +405,22 @@ Feishu catch-up happens automatically at boot: it pulls the group history once a
 
 ---
 
+## Switching between office and home networks
+
+When your office network does not allow running a proxy:
+
+```dotenv
+PROXY=
+TELEGRAM_ENABLED=1
+FEISHU_ENABLED=0
+```
+
+The bot waits quietly without trying to reach Telegram or hitting blocked endpoints. X / `fxtwitter` / GitHub can work directly where unblocked; Telegram and HuggingFace require a proxy where restricted.
+
+Once you switch to a network that allows proxies and start your own local proxy client (such as Clash), the bot automatically detects common local proxy ports (such as `7897` / `10808`) within 20 seconds, resumes Telegram, and catches up on queued messages from the last **24 hours** (older messages are discarded by Telegram's servers and need to be resent). If your proxy switches to a different local port, a failed connection triggers re-detection automatically — no `.env` edit or bot restart required.
+
+---
+
 ## Pitfalls we hit
 
 These all really happened. Writing them down saves you from repeating them:
@@ -417,10 +447,14 @@ The previous one didn't exit cleanly, or you opened two windows.
 
 ## Directory structure
 
-```openui-lang
-root = Stack([t])
-t = Table(["Directory", "What goes here", "Who writes"], [["001-inbox/", "passing thoughts, fragments in your own words", "you"], ["002-references/raw/", "first-hand source text, split by source x/github/zhihu/wechat/video/web", "the program"], ["002-references/files/", "PDF / Word files you send directly", "the program"], ["002-references/failed/", "failed fetch records with URL and reason", "the program"], ["003-notes/", "what you've figured out and are ready to publish", "you"], ["004-archive/", "published content + reader feedback", "you"]])
-```
+| Directory | What goes here | Who writes |
+|---|---|---|
+| `001-inbox/` | Passing thoughts, fragments in your own words | You |
+| `002-references/raw/` | First-hand source text, split by source `x/github/zhihu/wechat/video/web` | The program |
+| `002-references/files/` | PDF / Word files you send directly | The program |
+| `002-references/failed/` | Failed fetch records with URL and reason | The program |
+| `003-notes/` | What you've figured out and are ready to publish | You |
+| `004-archive/` | Published content + reader feedback | You |
 
 One sentence: **002 is what others said, 003 is what you've said, 001 is what you haven't figured out yet, and 004 is what you've put out into the world.**
 
@@ -449,10 +483,15 @@ Items in `.env`:
 |---|---|
 | `TOKEN` | Telegram bot token; leave empty if you only run Feishu |
 | `PROXY` | proxy address, shared by Telegram and fetching |
+| `TELEGRAM_ENABLED` | enable the Telegram channel, default `1`; set `0` to disable |
+| `FEISHU_ENABLED` | enable the Feishu channel, default `1`; set `0` to disable |
 | `CHAT_ID` | Telegram chat ID allowed to submit items and receive notifications. When unset, the bot logs the chat ID without saving the message. |
 | `FEISHU_APP_ID` | Feishu custom app App ID; the Feishu channel starts only when filled |
 | `FEISHU_APP_SECRET` | Feishu custom app App Secret |
+| `FEISHU_POLL_SECONDS` | Feishu fallback history polling interval in seconds, default `60`, minimum `20` |
 | `KB_ROOT` | knowledge base root directory |
+| `AUTO_PUSH` | automatically `git push` after each commit, default `1`; set `0` to disable |
+| `X_MAX_IMAGES` | maximum images downloaded per X post/article, default `24` |
 | `VIDEO_COOKIES` | path to a browser-exported cookies.txt (Bilibili/Douyin) |
 | `VIDEO_COOKIES_FROM_BROWSER` | read cookies directly from a browser, e.g. `firefox` |
 | `WHISPER_MODEL` | `small` (default) / `medium` (more accurate, slower) |
@@ -503,6 +542,8 @@ python manage.py install-hooks                    # enable the raw read-only hoo
 | Zhihu fetched only a few hundred characters | not logged in, or the answer itself is short |
 | `409 Conflict` | two inbox.py instances are receiving messages |
 | `ConnectTimeout` / `TLS handshake timeout` | proxy isn't up, or `PROXY` in `.env` is unreachable |
+| Log keeps reporting proxy connection failures | make sure your proxy client is running, check its actual local mixed port (commonly `7897` / `10808` / `7890`), and match `PROXY` in `.env` |
+| Office network forbids running a proxy | set `PROXY=` and `FEISHU_ENABLED=0` in `.env`; the bot waits quietly and resumes Telegram once you switch networks and start a local proxy |
 | X returns a login page | ego browser has no X login state; log in manually once |
 | Video transcription is slow | Whisper on CPU; a 20-minute video takes 10–20 minutes, which is normal |
 
