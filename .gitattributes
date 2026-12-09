@@ -1,0 +1,9 @@
+* text=auto
+
+# Shell scripts and Git hooks must stay LF even on Windows checkouts
+template/.githooks/* text eol=lf
+*.sh text eol=lf
+
+# Windows batch / VBScript launchers expect CRLF
+*.bat text eol=crlf
+*.vbs text eol=crlf

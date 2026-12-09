@@ -57,6 +57,10 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(path.parent, kb / "002-references" / "files")
             self.assertEqual(path.name, "evil.md")
 
+            posix_path = store.save_file(kb, "../../posix-evil.md", b"y")
+            self.assertEqual(posix_path.parent, kb / "002-references" / "files")
+            self.assertEqual(posix_path.name, "posix-evil.md")
+
 
 class ChannelTest(unittest.TestCase):
     class Fake:

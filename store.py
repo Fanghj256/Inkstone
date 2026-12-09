@@ -217,8 +217,9 @@ def attach_images(kb, source, url, text, images):
 
 def save_file(kb, filename, data: bytes, rel_dir="002-references/files"):
     folder = kb / rel_dir
-    # 只取文件名本身，挡掉 `..\..\x` 这类上传名
-    safe = Path(filename or "").name
+    # 同时按 / 和 \ 取末段文件名，确保在 Linux/macOS 下也能挡掉 `..\..\x` 这类上传名
+    parts = [p for p in re.split(r"[\\/]+", str(filename or "")) if p]
+    safe = parts[-1] if parts else ""
     safe = re.sub(r'[\\/:*?"<>|]', "_", safe).strip()
     if safe in ("", ".", ".."):
         safe = "unnamed"
