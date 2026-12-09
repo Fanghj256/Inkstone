@@ -16,9 +16,10 @@ Next
 sh.CurrentDirectory = dir
 
 ' Prefer the uv-managed virtualenv when it exists, fall back to system python.
+' Python owns inbox.log rotation internally; do not redirect stdout/stderr here.
 venv = dir & "\.venv\Scripts\python.exe"
 If fso.FileExists(venv) Then
-    sh.Run "cmd /c """ & venv & """ inbox.py >> inbox.log 2>&1", 0, False
+    sh.Run """" & venv & """ inbox.py", 0, False
 Else
-    sh.Run "cmd /c python inbox.py >> inbox.log 2>&1", 0, False
+    sh.Run "python inbox.py", 0, False
 End If

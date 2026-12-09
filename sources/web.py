@@ -22,7 +22,7 @@ _WEB_BODY = r'''
     const pick = (sel) => { const el = document.querySelector(sel); return el ? el.innerText.trim() : ""; };
     return {
       title: (document.title || "").trim(),
-      author: pick('meta[name="author"]') ? "" : "",
+      author: (document.querySelector('meta[name="author"]')?.content || "").trim(),
       text: pick("article") || pick("main") || document.body.innerText.trim(),
       kind: "page",
       url: location.href,
@@ -55,7 +55,7 @@ def fetch_page(url, wechat=False):
             raise RuntimeError("正文抽取为空，可能被反爬拦住了")
         return {
             "title": (meta.title if meta and meta.title else data.get("title")) or url,
-            "author": author,
+            "author": author or (data.get("author") or "").strip(),
             "text": data["text"],
             "extra": {"extractor": "browser-fallback"},
         }

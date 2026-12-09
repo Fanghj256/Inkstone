@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import channels
+import logutil
 import store
 import tg
 
@@ -40,11 +41,7 @@ RECENT_LIMIT = 10
 _recent = {}          # chat_id -> [{"path", "name", "unique", "at"}]
 
 # 「这几个文件放到视频转写稿」这类指令的目标目录
-ROUTE_TARGETS = (
-    ("003-notes/video trans notes", ("视频转写", "转写稿", "视频稿", "视频文字稿")),
-    ("003-notes", ("笔记",)),
-    ("001-inbox", ("随手记", "收件箱")),
-)
+ROUTE_TARGETS = channels.ROUTE_TARGETS
 _DIRECTIVE_RE = re.compile(
     r"存(?:入|到|成|为|进)|放(?:到|入|进)|移(?:到|入)|归(?:到|入)|"
     r"改(?:成|为|到)|转(?:成|到|为)|作为|当做"
@@ -385,8 +382,38 @@ def _telegram_supervisor(kb):
             time.sleep(30)
 
 
+def _setup_bot_logging():
+    """仅在常驻 bot 模式启用轮转文件日志；可通过环境变量调整或关闭。"""
+    raw_path = os.environ.get("LOG_FILE", "").strip()
+    if raw_path.lower() in {"0", "off", "false", "none"}:
+        return None
+    log_path = Path(raw_path) if raw_path else Path(__file__).resolve().parent / "inbox.log"
+    try:
+        max_bytes = int(os.environ.get("INKSTONE_LOG_MAX_BYTES", str(logutil.DEFAULT_MAX_BYTES)))
+    except ValueError:
+        max_bytes = logutil.DEFAULT_MAX_BYTES
+    try:
+        backup_count = int(os.environ.get("INKSTONE_LOG_BACKUPS", str(logutil.DEFAULT_BACKUP_COUNT)))
+    except ValueError:
+        backup_count = logutil.DEFAULT_BACKUP_COUNT
+    return logutil.setup_file_logging(
+        log_path,
+        max_bytes=max(0, max_bytes),
+        backup_count=max(0, backup_count),
+    )
+
+
 def run_bot():
     """守护外壳：进程内任何异常都不退出，30 秒后重来。开机自启靠它兜底。"""
+    log_handle = _setup_bot_logging()
+    try:
+        _run_bot()
+    finally:
+        if log_handle is not None:
+            log_handle.teardown()
+
+
+def _run_bot():
     kb = kb_root()
 
     feishu_enabled = (
