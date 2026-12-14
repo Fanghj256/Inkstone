@@ -1,6 +1,6 @@
 [中文](README.md) | **English**
 
-![Inkstone · Where ink is ground and a record begins.](assets/readme/hero-en.svg)
+![Inkstone · Share a link from your phone to local Markdown, auto-archived with Git](assets/readme/hero-en.webp)
 
 Inkstone turns links you send via Telegram or Feishu into local Markdown files, commits them to Git and sends the filenames back to your phone.
 
@@ -104,7 +104,19 @@ Try sharing a public article. To reproduce the GitHub example, install [GitHub C
 
 ## How a link reaches disk
 
-![Telegram and Feishu feed inbox.py, which routes links to extractors or the video queue. store.py commits the results to a local Git repository.](assets/readme/architecture-en.svg)
+```mermaid
+flowchart LR
+    subgraph IN["Channels"]
+        TG["Telegram<br/>Long polling"]
+        FS["Feishu<br/>Events + history"]
+    end
+    IN --> ROUTE["inbox.py<br/>channels.py routing"]
+    ROUTE --> SRC["sources/<br/>Text + metadata"]
+    ROUTE --> VID["video.py<br/>Transcript + frames"]
+    SRC --> STORE["store.py<br/>Dedupe + atomic write"]
+    VID --> STORE
+    STORE --> KB["Local Markdown<br/>Auto Git commit"]
+```
 
 [inbox.py](inbox.py) starts the configured channels. [channels.py](channels.py) handles links, message prefixes and receipts.
 Web pages are fetched inline. Videos from both channels share a single background queue.

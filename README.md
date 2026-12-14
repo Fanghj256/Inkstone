@@ -1,6 +1,6 @@
 **中文** | [English](README.en.md)
 
-![Inkstone 砚台 · 磨墨的地方，记录开始的地方。](assets/readme/hero-zh.svg)
+![Inkstone 砚台 · 手机发链接 → 本地原文 Markdown → Git 自动存档](assets/readme/hero.webp)
 
 从手机发链接给 Telegram 或飞书机器人，Inkstone 会把正文存成 Markdown，提交到电脑上的 Git 仓库，再发回文件名。
 
@@ -98,7 +98,19 @@ uv run inbox.py
 
 ## 一条链接怎么入库
 
-![Telegram 和飞书经 inbox.py 分派到正文提取器或视频队列，再由 store.py 提交到本地仓库](assets/readme/architecture-zh.svg)
+```mermaid
+flowchart LR
+    subgraph IN["收件入口"]
+        TG["Telegram<br/>长轮询"]
+        FS["飞书<br/>长连接 + 群历史"]
+    end
+    IN --> ROUTE["inbox.py<br/>channels.py 分派"]
+    ROUTE --> SRC["sources/<br/>正文与元数据"]
+    ROUTE --> VID["video.py<br/>转录与关键帧"]
+    SRC --> STORE["store.py<br/>去重 · 原子写入"]
+    VID --> STORE
+    STORE --> KB["本地 Markdown<br/>Git 自动提交"]
+```
 
 [收件程序](inbox.py)启动已配置的通道。[channels.py](channels.py) 处理链接、前缀和回执。
 网页同步抓取，视频在后台逐条处理。两个入口共用同一个视频队列。
