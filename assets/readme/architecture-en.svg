@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="262" viewBox="0 0 960 262" role="img" aria-labelledby="title">
+  <title id="title">From message to local archive</title>
+  <rect width="960" height="262" fill="#f5f0e5"/>
+  <g stroke="#4a736d" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M166 98h10q8 0 8 8v88q0 8-8 8h-10m18-52h15m-7-6 7 6-7 6"/>
+    <path d="M348 150h18m0 0v-44q0-8 8-8h7m-7-6 7 6-7 6m-8 46v44q0 8 8 8h7m-7-6 7 6-7 6"/>
+    <path d="M566 98h10q8 0 8 8v88q0 8-8 8h-10m18-52h15m-7-6 7 6-7 6"/>
+    <path d="M754 150h33m-7-6 7 6-7 6"/>
+  </g>
+  <g font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif" text-anchor="middle">
+  <text x="93" y="38" font-size="17" fill="#86512e" font-weight="700">Receive</text>
+  <text x="275" y="38" font-size="17" fill="#86512e" font-weight="700">Route</text>
+  <text x="475" y="38" font-size="17" fill="#86512e" font-weight="700">Extract</text>
+  <text x="678" y="38" font-size="17" fill="#86512e" font-weight="700">Save</text>
+  <text x="866" y="38" font-size="17" fill="#86512e" font-weight="700">Local archive</text>
+  <rect x="20" y="62" width="146" height="72" rx="8" fill="#fffcf4" stroke="#b0bfb3"/>
+  <text x="93" y="94" font-size="19" fill="#183338" font-weight="700">Telegram</text>
+  <text x="93" y="117" font-size="16" fill="#456362" font-weight="400">Long polling</text>
+  <rect x="20" y="166" width="146" height="72" rx="8" fill="#fffcf4" stroke="#b0bfb3"/>
+  <text x="93" y="198" font-size="19" fill="#183338" font-weight="700">Feishu</text>
+  <text x="93" y="221" font-size="16" fill="#456362" font-weight="400">Events + history</text>
+  <rect x="202" y="110" width="146" height="80" rx="8" fill="#19383d" stroke="#19383d"/>
+  <text x="275" y="146" font-size="19" fill="#fff4df" font-weight="700">inbox.py</text>
+  <text x="275" y="169" font-size="16" fill="#bbdad0" font-weight="400">channels.py</text>
+  <rect x="384" y="62" width="182" height="72" rx="8" fill="#fffcf4" stroke="#b0bfb3"/>
+  <text x="475" y="94" font-size="19" fill="#183338" font-weight="700">sources/</text>
+  <text x="475" y="117" font-size="16" fill="#456362" font-weight="400">Text + metadata</text>
+  <rect x="384" y="166" width="182" height="72" rx="8" fill="#fffcf4" stroke="#b0bfb3"/>
+  <text x="475" y="198" font-size="19" fill="#183338" font-weight="700">video.py</text>
+  <text x="475" y="221" font-size="16" fill="#456362" font-weight="400">Transcript + frames</text>
+  <rect x="602" y="110" width="152" height="80" rx="8" fill="#19383d" stroke="#19383d"/>
+  <text x="678" y="146" font-size="19" fill="#fff4df" font-weight="700">store.py</text>
+  <text x="678" y="169" font-size="16" fill="#bbdad0" font-weight="400">Files + commit</text>
+  <rect x="790" y="110" width="152" height="80" rx="8" fill="#fffcf4" stroke="#b0bfb3"/>
+  <text x="866" y="146" font-size="19" fill="#183338" font-weight="700">Markdown</text>
+  <text x="866" y="169" font-size="16" fill="#456362" font-weight="400">Git repository</text>
+  </g>
+</svg>
