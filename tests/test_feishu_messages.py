@@ -91,7 +91,7 @@ class FeishuMessageTest(unittest.TestCase):
                 save.assert_called_once_with(self.kb, body, folder, kind=folder, channel="feishu")
 
     def test_media_routing(self):
-        for kind in ("image", "file", "media", "audio"):
+        for kind in ("image", "file", "media", "audio", "video"):
             msg = message(kind, {"text": "附件", "url": VIDEO})
             with self.subTest(kind=kind), patch.object(feishu, "_handle_file") as handle:
                 feishu._dispatch(self.kb, msg)
@@ -113,6 +113,112 @@ class FeishuMessageTest(unittest.TestCase):
         msg = message("post", {"content": [[{"tag": "img", "image_key": "k"}]]})
         feishu._dispatch(self.kb, msg)
         self.assertIn("直接发图片", self.send.call_args.args[1])
+
+    def test_post_node_boundaries_markdown_and_truncated_labels(self):
+        msg = message("post", {"content": [[
+            {"tag": "text", "text": VIDEO}, {"tag": "text", "text": "后续文字"},
+            {"tag": "md", "text": f"**{VIDEO}**。"},
+            {"tag": "a", "text": "  https://b23.tv/abc... ", "href": VIDEO},
+            {"tag": "md", "text": f"[https://mp.weixin.qq.com/s/abc...]({ARTICLE})"},
+            {"tag": "a", "href": ARTICLE},
+        ]]})
+        text = feishu._message_text("post", msg.content)
+        self.assertIn("后续文字", text)
+        self.assertEqual(channels.URL_RE.findall(text), [VIDEO, ARTICLE])
+
+    def test_legacy_card_named_links_and_extra(self):
+        card = {"elements": [
+            {"tag": "markdown", "content": "阅读", "href": {"urlVal": {"url": ARTICLE}}},
+            {"tag": "div", "extra": {"tag": "button", "url": VIDEO}},
+        ]}
+        text = feishu._message_text("interactive", json.dumps(card))
+        self.assertEqual(text, f"阅读\n{ARTICLE}\n{VIDEO}")
+
+    def test_platform_link_priority(self):
+        fields = ["url", "default_url", "pc_url", "android_url", "ios_url"]
+        for index, field in enumerate(fields):
+            with self.subTest(field=field):
+                links = {key: "https://example.com/" + key if i >= index else "app://skip"
+                         for i, key in enumerate(fields)}
+                card = {"body": {"elements": [{"multi_url": links}]}}
+                self.assertEqual(feishu._message_text("interactive", json.dumps(card)), links[field])
+        card = {"card_link": {"default_url": ARTICLE, "pc_url": VIDEO}}
+        self.assertEqual(feishu._message_text("interactive", json.dumps(card)), ARTICLE)
+
+    def test_markdown_image_is_not_fetched(self):
+        msg = message("interactive", {"elements": [
+            {"tag": "markdown", "content": f"![封面](https://cdn.example/p.jpg) [原文]({ARTICLE})"},
+        ]})
+        self.assertIn("封面", feishu._message_text("interactive", msg.content))
+        with patch.object(channels, "handle_urls") as handle:
+            feishu._dispatch(self.kb, msg)
+        self.assertEqual(handle.call_args.args[3], [ARTICLE])
+
+    def test_display_strings_are_not_json_wrappers(self):
+        literal = '{"elements":[{"text":"原样保留"}]}'
+        data = {"title": "[123]", "elements": [{"tag": "plain_text", "content": literal}]}
+        self.assertEqual(feishu._message_text("interactive", json.dumps(data)), f"[123]\n{literal}")
+
+    def test_explicit_learn_with_mention_uses_href(self):
+        msg = message("post", {"content": [[
+            {"tag": "at", "user_id": "bot", "user_name": "机器人"},
+            {"tag": "text", "text": "/learn "}, {"tag": "a", "text": "watch", "href": VIDEO},
+        ]]})
+        with patch.object(channels.video, "note_draft", side_effect=LookupError) as draft:
+            feishu._dispatch(self.kb, msg)
+        draft.assert_called_once_with(self.kb, VIDEO, "")
+
+    def test_display_content_cannot_trigger_commands(self):
+        with (
+            patch.object(channels, "set_pending") as pending,
+            patch.object(channels, "learn") as learn,
+            patch.object(channels, "save_text") as save,
+            patch.object(channels, "handle_urls") as urls,
+        ):
+            for title in ("/video", "/note 内容", "/learn watch"):
+                feishu._dispatch(self.kb, message("interactive", {"header": {"title": title}}))
+                self.assertEqual(save.call_args.args[1:3], (title, "001-inbox"))
+            for msg in (
+                message("interactive", {"title": "/video", "url": ARTICLE}),
+                message("post", {"content": [[{"tag": "a", "text": "/video", "href": ARTICLE}]]}),
+            ):
+                feishu._dispatch(self.kb, msg)
+                self.assertFalse(urls.call_args.kwargs["force_video"])
+            pending.assert_not_called()
+            learn.assert_not_called()
+
+    def test_reply_failure_does_not_escape_dispatch(self):
+        self.send.side_effect = OSError("offline")
+        for kind in ("post", "interactive"):
+            feishu._dispatch(self.kb, message(kind, {}))
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_live_and_backfill_share_dedup_in_either_order(self):
+        msg = message("interactive", {"href": {"urlVal": {"url": ARTICLE}},
+                                      "multi_url": {"pc_url": VIDEO}})
+        event = SimpleNamespace(message=msg)
+        history = [{"message_id": msg.message_id, "msg_type": msg.message_type,
+                    "body": {"content": msg.content}}]
+        with (
+            patch.object(feishu, "_load_state", return_value={}),
+            patch.object(feishu, "_save_state"),
+            patch.object(feishu, "_list_chats", return_value=[{"chat_id": "chat"}]),
+            patch.object(feishu, "_history", return_value=history),
+            patch.object(feishu.threading, "Thread") as thread,
+            patch.object(channels, "handle_urls") as handle,
+        ):
+            thread.return_value.start.side_effect = lambda: feishu._dispatch(self.kb, msg)
+            for live_first in (True, False):
+                with self.subTest(live_first=live_first):
+                    feishu._seen.clear()
+                    handle.reset_mock()
+                    if live_first:
+                        feishu._on_message(self.kb, event)
+                    feishu.backfill(self.kb)
+                    if not live_first:
+                        feishu._on_message(self.kb, event)
+                    handle.assert_called_once()
+                    self.assertEqual(handle.call_args.args[3], [ARTICLE, VIDEO])
 
     def test_ignore_bot_missing_event_and_duplicates(self):
         event = SimpleNamespace(message=message("text", {"text": "你好"}),

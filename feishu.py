@@ -133,7 +133,7 @@ _MEDIA_TYPES = ("image", "file", "audio", "media", "video")
 _CARD_FIELDS = (
     "card", "header", "title", "subtitle", "body", "elements", "columns",
     "fields", "text", "content", "markdown", "lark_md", "description",
-    "summary", "actions", "behaviors", "link", "multi_url", "card_link", "action",
+    "summary", "actions", "behaviors", "link", "card_link", "action", "extra",
 )
 
 
@@ -141,11 +141,15 @@ def _string(value):
     return value if isinstance(value, str) else ""
 
 
-def _post_lines(post):
-    yield _string(post.get("title"))
+def _post_content(post):
+    import channels
+
+    title = _clean(_string(post.get("title")))
+    lines = [title] if title else []
+    command = False
     rows = post.get("content")
     if not isinstance(rows, list):
-        return
+        return lines, command
     for row in rows:
         parts = []
         for node in row if isinstance(row, list) else [row]:
@@ -154,14 +158,52 @@ def _post_lines(post):
             tag = node.get("tag")
             text = _string(node.get("text"))
             if tag in ("text", "md"):
-                parts.append(text)
+                if not lines and not parts:
+                    visible = _clean(text)
+                    if not visible:
+                        continue
+                    command = visible.startswith("/")
+                parts.append(text + " " if channels.URL_RE.search(text) else text)
             elif tag == "a":
-                href = _string(node.get("href")).strip()
-                # 链接两侧留空格，避免把下一个节点的文字拼进网址。
-                parts.append(f" {text} " if text.startswith(("https://", "http://")) else text)
-                if href.startswith(("https://", "http://")) and href != text.strip():
+                href = _link_url(node.get("href"))
+                if href:
+                    if not command and not text.strip().startswith(("https://", "http://")):
+                        parts.append(text)
                     parts.append(f" {href} ")
-        yield "".join(parts)
+                elif text:
+                    parts.append(f" {text} " if channels.URL_RE.search(text) else text)
+        line = _clean("".join(parts))
+        if line:
+            lines.append(line)
+    return lines, command
+
+
+def _link_url(value):
+    """一个跳转目标只选一个可用平台，优先通用链接。"""
+    if isinstance(value, str):
+        value = {"url": value}
+    if isinstance(value, dict):
+        for field in ("url", "default_url", "pc_url", "android_url", "ios_url"):
+            url = _string(value.get(field)).strip()
+            if re.fullmatch(r"https?://[^/\s?#]\S*", url):
+                return url
+    return ""
+
+
+def _unwrap_card(value):
+    """只有外层消息包装可能包含二次编码的卡片，正文原样保留。"""
+    if not _string(value).lstrip().startswith("{"):
+        return value
+    try:
+        nested = json.loads(value)
+    except (ValueError, RecursionError):
+        return value
+    if isinstance(nested, dict) and any(
+        isinstance(nested.get(key), expected)
+        for key, expected in (("elements", list), ("header", dict), ("body", dict))
+    ):
+        return nested
+    return value
 
 
 def _card_lines(node, depth=0):
@@ -169,15 +211,6 @@ def _card_lines(node, depth=0):
     if depth > 32:
         return
     if isinstance(node, str):
-        # 部分分享消息把整个卡片再编码成字符串。
-        if node.strip().startswith(("{", "[")):
-            try:
-                nested = json.loads(node)
-            except (ValueError, RecursionError):
-                pass  # 普通 Markdown 链接也可能以 [ 开头
-            else:
-                yield from _card_lines(nested, depth + 1)
-                return
         yield node
     elif isinstance(node, list):
         for child in node:
@@ -185,55 +218,80 @@ def _card_lines(node, depth=0):
     elif isinstance(node, dict):
         for field in _CARD_FIELDS:
             if field in node:
-                yield from _card_lines(node[field], depth + 1)
-        for field in ("href", "url"):
+                child = node[field]
+                if depth == 0 and not node.get("tag") and field in ("card", "content"):
+                    child = _unwrap_card(child)
+                yield from _card_lines(child, depth + 1)
+        if url := _link_url(node):
+            yield url
+        for field in ("href", "url", "multi_url"):
             link = node.get(field)
-            if isinstance(link, dict):
-                yield from _card_lines(link, depth + 1)
-            elif isinstance(link, str) and link.strip().startswith(("https://", "http://")):
-                yield link.strip()
+            if field == "url" and not isinstance(link, dict):
+                continue
+            if url := _link_url(link):
+                yield url
+            elif field == "href" and isinstance(link, dict):
+                for target in link.values():
+                    if url := _link_url(target):
+                        yield url
 
 
-def _message_text(kind, raw):
+def _parse_message(kind, raw):
+    """返回正文和是否允许解析命令。卡片、富文本标题和链接标签不执行命令。"""
     import channels
 
     try:
         data = json.loads(raw)
     except (ValueError, TypeError, RecursionError):
-        return ""
+        return "", False
     if not isinstance(data, dict):
-        return ""
+        return "", False
     if kind == "text":
-        return _clean(_string(data.get("text")))
+        return _clean(_string(data.get("text"))), True
 
     if kind == "post":
         # 同一篇文章只取一个语言版本。
-        lines = list(_post_lines(data))
+        lines, command = _post_content(data)
         for key in dict.fromkeys(["zh_cn", "en_us", *data]):
-            if any(line.strip() for line in lines):
+            if lines:
                 break
             if re.fullmatch("[a-z]{2}_[a-z]{2}", key) and isinstance(data.get(key), dict):
-                lines = list(_post_lines(data[key]))
+                lines, command = _post_content(data[key])
     else:
         lines = _card_lines(data)
+        command = False
 
     # 卡片正文、按钮和分享链接可能指向同一个视频，只排队一次。
     seen = set()
 
     def unique_url(match):
-        url = match.group()
+        url = match.group().rstrip(".,;!?”’」』*`")
         if url in seen:
             return ""
         seen.add(url)
         return url
 
+    def markdown_link(match):
+        image, label, url = match.groups()
+        if label.strip().startswith(("https://", "http://")):
+            label = ""
+        if image:
+            return label
+        return f" {url} " if command or not label else f"{label} {url} "
+
     result = []
     for line in lines:
-        line = re.sub(r"\[([^\[\]\n]*)\]\((https?://[^\s)]+)\)", r"\1 \2 ", line)
+        line = re.sub(r"(!?)\[([^\[\]\n]*)\]\((https?://[^\s)]+)\)", markdown_link, line)
+        # 去掉成对的 Markdown 标记，保留网址本身的尾部下划线。
+        line = re.sub(r"(\*{1,3}|_{1,2}|~~|`)(https?://[^\s，。]+)\1", r" \2 ", line)
         line = channels.URL_RE.sub(unique_url, line).strip()
         if line:
             result.append(line)
-    return _clean("\n".join(result))
+    return _clean("\n".join(result)), command
+
+
+def _message_text(kind, raw):
+    return _parse_message(kind, raw)[0]
 
 
 # --------------------------------------------------------------------------
@@ -403,12 +461,12 @@ def _handle_file(kb, chat_id, msg):
         send_text(chat_id, f"⚠️ 文件存入失败：{exc}"[:2000])
 
 
-def _handle(kb, chat_id, text):
+def _handle(kb, chat_id, text, *, allow_commands):
     import channels
 
     print(f"[feishu] 收到 {chat_id}: {text[:40]}", flush=True)
     try:
-        channels.handle_text(kb, FeishuChannel(), chat_id, text)
+        channels.handle_text(kb, FeishuChannel(), chat_id, text, allow_commands=allow_commands)
     except Exception as exc:  # noqa: BLE001
         try:
             send_text(chat_id, f"⚠️ 处理失败：{exc}"[:3000])
@@ -430,13 +488,16 @@ def _dispatch(kb, msg):
     kind = getattr(msg, "message_type", None)
     if kind in _MEDIA_TYPES:
         return _handle_file(kb, msg.chat_id, msg)
-    text = _message_text(kind, getattr(msg, "content", None))
+    text, command = _parse_message(kind, getattr(msg, "content", None))
     if text:
-        _handle(kb, msg.chat_id, text)
-    elif kind == "post":
-        send_text(msg.chat_id, "没读到文字或链接。如果是图片，请直接发图片。")
+        _handle(kb, msg.chat_id, text, allow_commands=command)
     elif kind != "text":
-        send_text(msg.chat_id, "没读到这条消息的内容，请复制链接或文字发给我。")
+        hint = ("没读到文字或链接。如果是图片，请直接发图片。" if kind == "post"
+                else "没读到这条消息的内容，请复制链接或文字发给我。")
+        try:
+            send_text(msg.chat_id, hint)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[feishu] 提示发送失败：{exc}", flush=True)
 
 
 def _on_message(kb, event):

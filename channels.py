@@ -307,12 +307,12 @@ def learn(kb, channel, chat_id, text):
     return True
 
 
-def handle_text(kb, channel, chat_id, text):
+def handle_text(kb, channel, chat_id, text, *, allow_commands=True):
     """通道收到的纯文字：/learn、链接、前缀、随手记都走这里。"""
-    if learn(kb, channel, chat_id, text):
+    if allow_commands and learn(kb, channel, chat_id, text):
         return
 
-    rel_dir, body = split_prefix(text)
+    rel_dir, body = split_prefix(text) if allow_commands else (None, text)
     urls = URL_RE.findall(body)
 
     if urls:
