@@ -126,7 +126,114 @@ class FeishuChannel:
 
 def _clean(text):
     """群聊里 @机器人 会留下 @_user_1 这样的占位符。"""
-    return re.sub(r"@_user_\d+", "", text).strip()
+    return re.sub(r"@_user_\d+|[\ud800-\udfff]", "", text).strip()
+
+
+_MEDIA_TYPES = ("image", "file", "audio", "media", "video")
+_CARD_FIELDS = (
+    "card", "header", "title", "subtitle", "body", "elements", "columns",
+    "fields", "text", "content", "markdown", "lark_md", "description",
+    "summary", "actions", "behaviors", "link", "multi_url", "card_link", "action",
+)
+
+
+def _string(value):
+    return value if isinstance(value, str) else ""
+
+
+def _post_lines(post):
+    yield _string(post.get("title"))
+    rows = post.get("content")
+    if not isinstance(rows, list):
+        return
+    for row in rows:
+        parts = []
+        for node in row if isinstance(row, list) else [row]:
+            if not isinstance(node, dict):
+                continue
+            tag = node.get("tag")
+            text = _string(node.get("text"))
+            if tag in ("text", "md"):
+                parts.append(text)
+            elif tag == "a":
+                href = _string(node.get("href")).strip()
+                # 链接两侧留空格，避免把下一个节点的文字拼进网址。
+                parts.append(f" {text} " if text.startswith(("https://", "http://")) else text)
+                if href.startswith(("https://", "http://")) and href != text.strip():
+                    parts.append(f" {href} ")
+        yield "".join(parts)
+
+
+def _card_lines(node, depth=0):
+    """只读展示内容和跳转链接，忽略配置、图片标识和按钮回调参数。"""
+    if depth > 32:
+        return
+    if isinstance(node, str):
+        # 部分分享消息把整个卡片再编码成字符串。
+        if node.strip().startswith(("{", "[")):
+            try:
+                nested = json.loads(node)
+            except (ValueError, RecursionError):
+                pass  # 普通 Markdown 链接也可能以 [ 开头
+            else:
+                yield from _card_lines(nested, depth + 1)
+                return
+        yield node
+    elif isinstance(node, list):
+        for child in node:
+            yield from _card_lines(child, depth + 1)
+    elif isinstance(node, dict):
+        for field in _CARD_FIELDS:
+            if field in node:
+                yield from _card_lines(node[field], depth + 1)
+        for field in ("href", "url"):
+            link = node.get(field)
+            if isinstance(link, dict):
+                yield from _card_lines(link, depth + 1)
+            elif isinstance(link, str) and link.strip().startswith(("https://", "http://")):
+                yield link.strip()
+
+
+def _message_text(kind, raw):
+    import channels
+
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    if kind == "text":
+        return _clean(_string(data.get("text")))
+
+    if kind == "post":
+        # 同一篇文章只取一个语言版本。
+        lines = list(_post_lines(data))
+        for key in dict.fromkeys(["zh_cn", "en_us", *data]):
+            if any(line.strip() for line in lines):
+                break
+            if re.fullmatch("[a-z]{2}_[a-z]{2}", key) and isinstance(data.get(key), dict):
+                lines = list(_post_lines(data[key]))
+    else:
+        lines = _card_lines(data)
+
+    # 卡片正文、按钮和分享链接可能指向同一个视频，只排队一次。
+    seen = set()
+
+    def unique_url(match):
+        url = match.group()
+        if url in seen:
+            return ""
+        seen.add(url)
+        return url
+
+    result = []
+    for line in lines:
+        line = re.sub(r"\[([^\[\]\n]*)\]\((https?://[^\s)]+)\)", r"\1 \2 ", line)
+        line = channels.URL_RE.sub(unique_url, line).strip()
+        if line:
+            result.append(line)
+    return _clean("\n".join(result))
 
 
 # --------------------------------------------------------------------------
@@ -217,24 +324,19 @@ def backfill(kb):
             continue
 
         for m in messages:
-            mid = m.get("message_id")
-            sender = (m.get("sender") or {}).get("sender_type")
-            if not mid or sender == "app":
+            if not isinstance(m, dict):
                 continue
-            if m.get("msg_type") != "text":
+            mid = _string(m.get("message_id"))
+            sender = m.get("sender") or {}
+            body = m.get("body")
+            kind = m.get("msg_type")
+            if not mid or not isinstance(sender, dict) or sender.get("sender_type") == "app":
                 continue
-            with _seen_lock:
-                if mid in _seen:
-                    continue
-                _seen.add(mid)
-
-            try:
-                text = _clean(json.loads((m.get("body") or {}).get("content", "{}")).get("text", ""))
-            except Exception:  # noqa: BLE001
+            if kind in _MEDIA_TYPES or not isinstance(body, dict):
                 continue
-
+            text = _message_text(kind, body.get("content"))
             urls = channels.URL_RE.findall(text)
-            if not urls:
+            if not urls or not _claim_message(mid):
                 continue
 
             total += len(urls)
@@ -270,21 +372,26 @@ def _handle_file(kb, chat_id, msg):
     import store
 
     try:
-        content = json.loads(msg.content or "{}")
+        try:
+            content = json.loads(msg.content or "{}")
+        except (TypeError, ValueError, RecursionError):
+            content = {}
+        if not isinstance(content, dict):
+            content = {}
         if msg.message_type == "file":
             key = content.get("file_key")
-            name = content.get("file_name") or f"{msg.message_id}.bin"
+            name = _string(content.get("file_name")) or f"{msg.message_id}.bin"
             kind = "file"
         elif msg.message_type == "image":
             key = content.get("image_key")
             name = f"{msg.message_id}.jpg"
             kind = "image"
         else:
-            send_text(chat_id, f"暂不支持 {msg.message_type} 类型，发文件和图片可以。")
+            send_text(chat_id, "这条消息还收不了，请改发文件或图片。")
             return
 
-        if not key:
-            send_text(chat_id, "这条消息里没有找到文件标识。")
+        if not _string(key):
+            send_text(chat_id, "没读到附件，请重新发送。")
             return
 
         data = download_resource(msg.message_id, key, kind)
@@ -309,32 +416,46 @@ def _handle(kb, chat_id, text):
             pass
 
 
+def _claim_message(mid):
+    with _seen_lock:
+        if mid in _seen:
+            return False
+        if len(_seen) >= 2000:
+            _seen.clear()
+        _seen.add(mid)
+        return True
+
+
+def _dispatch(kb, msg):
+    kind = getattr(msg, "message_type", None)
+    if kind in _MEDIA_TYPES:
+        return _handle_file(kb, msg.chat_id, msg)
+    text = _message_text(kind, getattr(msg, "content", None))
+    if text:
+        _handle(kb, msg.chat_id, text)
+    elif kind == "post":
+        send_text(msg.chat_id, "没读到文字或链接。如果是图片，请直接发图片。")
+    elif kind != "text":
+        send_text(msg.chat_id, "没读到这条消息的内容，请复制链接或文字发给我。")
+
+
+def _on_message(kb, event):
+    if getattr(getattr(event, "sender", None), "sender_type", "") == "app":
+        return
+    msg = getattr(event, "message", None)
+    mid = _string(getattr(msg, "message_id", None))
+    if not mid or not _string(getattr(msg, "chat_id", None)) or not _claim_message(mid):
+        return
+    threading.Thread(target=_dispatch, args=(kb, msg), daemon=True).start()
+
+
 def start(kb):
     """阻塞式启动长连接；断线自动重连。"""
     import lark_oapi as lark
     from lark_oapi.api.im.v1 import P2ImMessageReceiveV1
 
     def on_message(data: P2ImMessageReceiveV1) -> None:
-        msg = data.event.message
-        # 不要处理机器人自己发的回执/文件，否则会自己回自己
-        if getattr(data.event.sender, "sender_type", "") == "app":
-            return
-        mid = msg.message_id
-        with _seen_lock:
-            if mid in _seen:
-                return
-            _seen.add(mid)
-            if len(_seen) > 2000:
-                _seen.clear()
-
-        if msg.message_type != "text":
-            threading.Thread(target=_handle_file, args=(kb, msg.chat_id, msg), daemon=True).start()
-            return
-
-        text = _clean(json.loads(msg.content).get("text", ""))
-        if not text:
-            return
-        threading.Thread(target=_handle, args=(kb, msg.chat_id, text), daemon=True).start()
+        _on_message(kb, getattr(data, "event", None))
 
     handler = (
         lark.EventDispatcherHandler.builder("", "")
