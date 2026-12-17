@@ -1,6 +1,7 @@
 """飞书收信和补收共用的消息样例，不连接飞书或抓取网页。"""
 
 import json
+import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ def message(kind, data):
 
 class FeishuMessageTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, FEISHU_CHAT_IDS=""))
         self.kb = Path(".")
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.enterContext(patch.object(feishu, "_seen", set()))

@@ -27,6 +27,16 @@ def _session():
     return s
 
 
+def _allowed_chat_ids():
+    raw = os.environ.get("FEISHU_CHAT_IDS", "")
+    return {item.strip() for item in raw.replace("，", ",").split(",") if item.strip()}
+
+
+def _chat_allowed(chat_id):
+    allowed = _allowed_chat_ids()
+    return bool(_string(chat_id)) and (not allowed or chat_id in allowed)
+
+
 def _credentials():
     app_id = os.environ.get("FEISHU_APP_ID", "").strip()
     app_secret = os.environ.get("FEISHU_APP_SECRET", "").strip()
@@ -406,8 +416,9 @@ def backfill(kb):
     now = int(time.time())
     total = 0
 
-    for chat in _list_chats():
-        chat_id = chat.get("chat_id")
+    # 直接按白名单补收，避免漏掉群列表里没有的单聊，也不访问其他群。
+    chat_ids = sorted(_allowed_chat_ids()) or (chat.get("chat_id") for chat in _list_chats())
+    for chat_id in chat_ids:
         if not chat_id:
             continue
         since = int(state.get(chat_id, now - 86400))
@@ -522,10 +533,22 @@ def _claim_message(mid):
 
 
 def _dispatch(kb, msg):
+    if not _chat_allowed(getattr(msg, "chat_id", None)):
+        return
     kind = getattr(msg, "message_type", None)
     if kind in _MEDIA_TYPES:
         return _handle_file(kb, msg.chat_id, msg)
     text, command = _parse_message(kind, getattr(msg, "content", None))
+    if command and text.lower() == "/chatid":
+        try:
+            send_text(msg.chat_id, (
+                f"当前会话 ID：{msg.chat_id}\n"
+                "想让机器人只看这里，把下面这行复制到 .env 里，然后重启机器人。\n"
+                f"FEISHU_CHAT_IDS={msg.chat_id}"
+            ))
+        except Exception as exc:  # noqa: BLE001
+            print(f"[feishu] 会话 ID 发送失败：{exc}", flush=True)
+        return
     if text:
         _handle(kb, msg.chat_id, text, allow_commands=command)
     elif kind != "text":
@@ -542,7 +565,7 @@ def _on_message(kb, event):
         return
     msg = getattr(event, "message", None)
     mid = _string(getattr(msg, "message_id", None))
-    if not mid or not _string(getattr(msg, "chat_id", None)) or not _claim_message(mid):
+    if not mid or not _chat_allowed(getattr(msg, "chat_id", None)) or not _claim_message(mid):
         return
     threading.Thread(target=_dispatch, args=(kb, msg), daemon=True).start()
 
@@ -551,6 +574,12 @@ def start(kb):
     """阻塞式启动长连接；断线自动重连。"""
     import lark_oapi as lark
     from lark_oapi.api.im.v1 import P2ImMessageReceiveV1
+
+    allowed = _allowed_chat_ids()
+    if allowed:
+        print(f"[feishu] 白名单模式（仅监听 {len(allowed)} 个指定会话）", flush=True)
+    else:
+        print("[feishu] 未设白名单（监听全部可见会话）", flush=True)
 
     def on_message(data: P2ImMessageReceiveV1) -> None:
         _on_message(kb, getattr(data, "event", None))
