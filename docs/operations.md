@@ -120,7 +120,7 @@ git -C D:\my-kb push -u origin main
 | `FEISHU_POLL_SECONDS` | 飞书兜底轮询群历史的间隔秒数，默认 `60`，最小 `20` |
 | `KB_ROOT` | 知识库根目录 |
 | `AUTO_PUSH` | 每次入库 commit 后是否自动 `git push`，默认 `1`。设 `0` 关闭 |
-| `X_MAX_IMAGES` | 每条 X 推文/长文最多下载的图片数，默认 `24`，写入上限 `30` |
+| `X_MAX_IMAGES` | 每条 X 推文/长文最多下载的图片数，默认 `24` |
 | `VIDEO_COOKIES` | 浏览器导出的 cookies.txt 路径（B站/抖音） |
 | `VIDEO_COOKIES_FROM_BROWSER` | 直接从浏览器读 cookie，如 `firefox` |
 | `WHISPER_MODEL` | `small`（默认）/ `medium`（更准更慢） |
