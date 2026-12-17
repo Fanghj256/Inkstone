@@ -74,6 +74,49 @@ class FeishuMessageTest(unittest.TestCase):
         data = {"content": json.dumps(nested), "title": "\ud800"}
         self.assertEqual(feishu._message_text("interactive", json.dumps(data)), "正文")
 
+    def test_encoded_share_uses_only_display_fields_and_target(self):
+        for field, label, link in (("content", "title", "url"), ("card", "text", "href")):
+            with self.subTest(field=field):
+                share = {label: "分享", link: ARTICLE, "config": {"url": VIDEO},
+                         "metadata": {"text": "隐藏", "url": "https://ignore.example"}}
+                msg = message("interactive", {field: json.dumps(share)})
+                self.assertEqual(feishu._message_text("interactive", msg.content), f"分享\n{ARTICLE}")
+                with patch.object(channels, "handle_urls") as handle:
+                    feishu._dispatch(self.kb, msg)
+                self.assertEqual(handle.call_args.args[3], [ARTICLE])
+
+    def test_structured_url_preserves_trailing_punctuation(self):
+        url = "https://example.com/search?q=abc!"
+        for msg in (
+            message("post", {"content": [[{"tag": "a", "text": "搜索", "href": url}]]}),
+            message("interactive", {"url": url}),
+            message("interactive", {"text": f"{url}.", "url": url}),
+            message("interactive", {"multi_url": {"pc_url": url}}),
+            message("interactive", {"card_link": {"default_url": url}}),
+            message("interactive", {"text": f"[搜索]({url})"}),
+        ):
+            with self.subTest(msg=msg):
+                text = feishu._message_text(msg.message_type, msg.content)
+                self.assertEqual(channels.URL_RE.findall(text), [url])
+
+    def test_inline_chinese_suffix_uses_exact_button_url(self):
+        for url in ("https://example.com/a", "https://example.com/a中文?q=abc!"):
+            with self.subTest(url=url):
+                card = {"elements": [{"tag": "markdown", "content": f"{url}推荐"},
+                                     {"tag": "button", "url": url}]}
+                text = feishu._message_text("interactive", json.dumps(card))
+                self.assertIn("推荐", text)
+                self.assertEqual(channels.URL_RE.findall(text), [url])
+
+    def test_titled_markdown_images_do_not_enter_queue(self):
+        for quote in ("'", '"'):
+            with self.subTest(quote=quote), patch.object(channels, "handle_urls") as handle:
+                image = f"![封面](https://cdn.example/a {quote}photo title{quote})"
+                msg = message("interactive", {"text": f"{image} [阅读]({ARTICLE})"})
+                self.assertEqual(feishu._message_text("interactive", msg.content), f"封面 阅读 {ARTICLE}")
+                feishu._dispatch(self.kb, msg)
+                self.assertEqual(handle.call_args.args[3], [ARTICLE])
+
     def test_malformed_attachment(self):
         msg = message("file", {"file_key": ["bad"]})
         with patch.object(feishu, "download_resource") as download:

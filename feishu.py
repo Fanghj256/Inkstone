@@ -141,7 +141,7 @@ def _string(value):
     return value if isinstance(value, str) else ""
 
 
-def _post_content(post):
+def _post_content(post, targets):
     import channels
 
     title = _clean(_string(post.get("title")))
@@ -167,6 +167,7 @@ def _post_content(post):
             elif tag == "a":
                 href = _link_url(node.get("href"))
                 if href:
+                    targets.add(href)
                     if not command and not text.strip().startswith(("https://", "http://")):
                         parts.append(text)
                     parts.append(f" {href} ")
@@ -198,15 +199,24 @@ def _unwrap_card(value):
         nested = json.loads(value)
     except (ValueError, RecursionError):
         return value
-    if isinstance(nested, dict) and any(
+    if not isinstance(nested, dict):
+        return value
+    if any(
         isinstance(nested.get(key), expected)
         for key, expected in (("elements", list), ("header", dict), ("body", dict))
     ):
         return nested
+    display = {"title", "text", "description", "summary"}
+    links = {"url", "href", "multi_url", "default_url", "pc_url", "android_url", "ios_url"}
+    if display.intersection(nested) and links.intersection(nested):
+        return nested
+    if isinstance(nested.get("config"), dict):
+        # 包装中的配置不能作为普通文本再次送入网址匹配。
+        return nested
     return value
 
 
-def _card_lines(node, depth=0):
+def _card_lines(node, targets, depth=0):
     """只读展示内容和跳转链接，忽略配置、图片标识和按钮回调参数。"""
     if depth > 32:
         return
@@ -214,25 +224,30 @@ def _card_lines(node, depth=0):
         yield node
     elif isinstance(node, list):
         for child in node:
-            yield from _card_lines(child, depth + 1)
+            yield from _card_lines(child, targets, depth + 1)
     elif isinstance(node, dict):
         for field in _CARD_FIELDS:
             if field in node:
                 child = node[field]
                 if depth == 0 and not node.get("tag") and field in ("card", "content"):
                     child = _unwrap_card(child)
-                yield from _card_lines(child, depth + 1)
+                yield from _card_lines(child, targets, depth + 1)
         if url := _link_url(node):
+            targets.add(url)
             yield url
         for field in ("href", "url", "multi_url"):
             link = node.get(field)
             if field == "url" and not isinstance(link, dict):
                 continue
             if url := _link_url(link):
+                targets.add(url)
                 yield url
             elif field == "href" and isinstance(link, dict):
-                for target in link.values():
+                for name, target in link.items():
+                    if name in ("config", "metadata", "value"):
+                        continue
                     if url := _link_url(target):
+                        targets.add(url)
                         yield url
 
 
@@ -249,27 +264,45 @@ def _parse_message(kind, raw):
     if kind == "text":
         return _clean(_string(data.get("text"))), True
 
+    targets = set()
     if kind == "post":
         # 同一篇文章只取一个语言版本。
-        lines, command = _post_content(data)
+        lines, command = _post_content(data, targets)
         for key in dict.fromkeys(["zh_cn", "en_us", *data]):
             if lines:
                 break
             if re.fullmatch("[a-z]{2}_[a-z]{2}", key) and isinstance(data.get(key), dict):
-                lines, command = _post_content(data[key])
+                lines, command = _post_content(data[key], targets)
     else:
-        lines = _card_lines(data)
+        lines = list(_card_lines(data, targets))
         command = False
 
     # 卡片正文、按钮和分享链接可能指向同一个视频，只排队一次。
     seen = set()
+    punctuation = ".,;!?”’」』*`"
 
     def unique_url(match):
-        url = match.group().rstrip(".,;!?”’」』*`")
+        url = match.group()
+        suffix = ""
+        if url not in targets:
+            # 只用已知目标拆开紧邻的中文，避免截断合法的中文路径。
+            for target in ordered_targets:
+                if not url.startswith(target):
+                    continue
+                tail = url[len(target):]
+                if re.match(r"[\u3400-\u9fff]", tail):
+                    suffix = " " + tail
+                    url = target
+                    break
+                if not tail.strip(punctuation):
+                    url = target
+                    break
+            else:
+                url = url.rstrip(punctuation)
         if url in seen:
-            return ""
+            return suffix
         seen.add(url)
-        return url
+        return url + suffix
 
     def markdown_link(match):
         image, label, url = match.groups()
@@ -277,11 +310,15 @@ def _parse_message(kind, raw):
             label = ""
         if image:
             return label
+        targets.add(url)
         return f" {url} " if command or not label else f"{label} {url} "
 
+    # 先收齐跳转目标，正文中显示的网址可能出现在按钮之前。
+    markdown = r"""(!?)\[([^\[\]\n]*)\]\((https?://[^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"""
+    lines = [re.sub(markdown, markdown_link, line) for line in lines]
+    ordered_targets = sorted(targets, key=len, reverse=True)
     result = []
     for line in lines:
-        line = re.sub(r"(!?)\[([^\[\]\n]*)\]\((https?://[^\s)]+)\)", markdown_link, line)
         # 去掉成对的 Markdown 标记，保留网址本身的尾部下划线。
         line = re.sub(r"(\*{1,3}|_{1,2}|~~|`)(https?://[^\s，。]+)\1", r" \2 ", line)
         line = channels.URL_RE.sub(unique_url, line).strip()
