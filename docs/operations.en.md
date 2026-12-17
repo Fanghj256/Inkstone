@@ -126,7 +126,7 @@ Copy [`.env.example`](../.env.example), uncomment the lines you need and restart
 | `FEISHU_POLL_SECONDS` | Feishu fallback history polling interval in seconds, default `60`, minimum `20` |
 | `KB_ROOT` | knowledge base root directory |
 | `AUTO_PUSH` | automatically `git push` after each commit, default `1`. Set `0` to disable |
-| `X_MAX_IMAGES` | maximum images downloaded per X post/article, default `24`, hard cap `30` |
+| `X_MAX_IMAGES` | maximum images downloaded per X post/article, default `24` |
 | `VIDEO_COOKIES` | path to a browser-exported cookies.txt (Bilibili/Douyin) |
 | `VIDEO_COOKIES_FROM_BROWSER` | read cookies directly from a browser, e.g. `firefox` |
 | `WHISPER_MODEL` | `small` (default) / `medium` (more accurate, slower) |
