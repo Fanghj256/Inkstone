@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import feishu
@@ -21,6 +22,7 @@ class FailedSummaryTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, clear=True, FEISHU_APP_ID="id",
                                      FEISHU_APP_SECRET="secret"))
         self.enterContext(patch.object(feishu, "STATE_FILE", self.state))
+        self.enterContext(patch.object(feishu, "_seen", set()))
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.tg = self.enterContext(patch.object(inbox.tg, "send"))
         self.chats = self.enterContext(patch.object(feishu, "_list_chats"))
@@ -43,12 +45,109 @@ class FailedSummaryTest(unittest.TestCase):
                          ["oc_a", "oc_b", "oc_c", "oc_d"])
         self.tg.assert_not_called()
 
-    def test_only_known_chat(self):
+    def live(self, chat_id, sender="user"):
+        msg = SimpleNamespace(chat_id=chat_id, message_id=f"{sender}-{chat_id}",
+                              message_type="text", content='{"text":"你好"}')
+        event = SimpleNamespace(message=msg, sender=SimpleNamespace(sender_type=sender))
+        with patch.object(feishu.threading, "Thread") as thread, patch.object(feishu, "_handle"):
+            feishu._on_message(self.kb, event)
+            if thread.called:
+                kwargs = thread.call_args.kwargs
+                kwargs["target"](*kwargs["args"], **kwargs["kwargs"])
+
+    def test_empty_group_across_restarts(self):
         self.save()
-        self.state.write_text('{"oc_only": 123}', encoding="utf-8")
+        with (
+            patch.object(feishu, "_list_chats", return_value=[{"chat_id": "oc_work"}]),
+            patch.object(feishu, "_history", return_value=[]),
+        ):
+            feishu.backfill(self.kb)
+        self.assertIsInstance(feishu._load_state()["oc_work"], int)
+        inbox.notify_failed(self.kb)
+        self.send.assert_not_called()
+        self.assertIn("FEISHU_CHAT_IDS", str(self.log.call_args))
+
+    def test_real_user_only_and_multiple_chats(self):
+        self.save()
+        self.state.write_text('{"oc_work": 123}', encoding="utf-8")
+        for sender in ("app", None):
+            self.live("oc_work", sender)
+        self.live("bad id")
+        inbox.notify_failed(self.kb)
+        self.send.assert_not_called()
+
+        self.live("oc_only")
+        with (
+            patch.object(feishu, "_list_chats", return_value=[{"chat_id": "oc_work"}]),
+            patch.object(feishu, "_history", return_value=[]) as history,
+        ):
+            feishu.backfill(self.kb)
+        history.assert_called_once()
+        self.assertEqual(history.call_args.args[:2], ("oc_work", 123))
         inbox.notify_failed(self.kb)
         self.send.assert_called_once()
         self.assertEqual(self.send.call_args.args[0], "oc_only")
+        self.live("oc_other")
+        inbox.notify_failed(self.kb)
+        self.send.assert_called_once()
+        self.assertIn("多个互动会话", str(self.log.call_args))
+        self.assertIn("FEISHU_CHAT_IDS", str(self.log.call_args))
+
+    def test_live_during_backfill_preserved(self):
+        def receive(*args):
+            self.live("oc_dm")
+            return []
+
+        with (
+            patch.object(feishu, "_list_chats", return_value=[{"chat_id": "oc_work"}]),
+            patch.object(feishu, "_history", side_effect=receive),
+        ):
+            feishu.backfill(self.kb)
+        self.assertEqual(feishu.summary_targets(), ["oc_dm"])
+        self.assertIn("oc_work", feishu._load_state())
+
+    def test_invalid_ids_never_expand_targets(self):
+        self.save()
+        invalid = ["bad id", "oc_", "oc_a b", "oc_x/", "", None, 12]
+        feishu._save_state({"bad id": 123, feishu._CONFIRMED: invalid})
+        inbox.notify_failed(self.kb)
+        self.live("oc_dm")
+        os.environ["FEISHU_CHAT_IDS"] = "bad id,oc_,oc_x/"
+        inbox.notify_failed(self.kb)
+        feishu.backfill(self.kb)
+        self.assertFalse(feishu._chat_allowed("oc_dm"))
+        self.send.assert_not_called()
+        os.environ["FEISHU_CHAT_IDS"] += "，oc_valid,oc_valid"
+        inbox.notify_failed(self.kb)
+        self.send.assert_called_once()
+        self.assertEqual(self.send.call_args.args[0], "oc_valid")
+
+    def test_incomplete_credentials_exit_or_run_telegram(self):
+        self.save()
+        for missing in ("FEISHU_APP_ID", "FEISHU_APP_SECRET"):
+            with (
+                self.subTest(missing=missing),
+                patch.dict(os.environ, {missing: " ", "FEISHU_CHAT_IDS": "oc_a"}),
+                patch.object(inbox, "kb_root", return_value=self.kb),
+                patch.object(inbox.threading, "Thread") as thread,
+                patch.object(inbox, "_serve", side_effect=KeyboardInterrupt) as serve,
+                patch.object(inbox.time, "sleep", side_effect=AssertionError("空转")),
+            ):
+                self.log.reset_mock()
+                self.assertFalse(inbox._feishu_enabled())
+                with self.assertRaisesRegex(SystemExit, "没有可启动的通道"):
+                    inbox._run_bot()
+                self.assertIn(missing, str(self.log.call_args_list))
+                self.assertNotIn("通道已启用", str(self.log.call_args_list))
+                os.environ.update(TOKEN="token", PROXY="http://localhost")
+                with self.assertRaises(KeyboardInterrupt):
+                    inbox._run_bot()
+                serve.assert_called_once_with(self.kb)
+                self.assertNotIn(feishu.start, [c.kwargs["target"] for c in thread.call_args_list])
+                self.tg.reset_mock()
+                inbox.notify_failed(self.kb)
+                self.tg.assert_called_once()
+                self.send.assert_not_called()
 
     def test_unknown_or_ambiguous(self):
         self.save()

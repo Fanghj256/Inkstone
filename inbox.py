@@ -324,9 +324,14 @@ def _failed_summary(files):
     return text + "\n\n想重试就把原链接再发给我。处理完或不需要了，删掉 002-references/failed/ 里对应的文件就好。"
 
 
-def _feishu_enabled():
-    return (bool(os.environ.get("FEISHU_APP_ID", "").strip())
-            and os.environ.get("FEISHU_ENABLED", "1").strip() != "0")
+def _feishu_enabled(*, warn=False):
+    if os.environ.get("FEISHU_ENABLED", "1").strip() == "0":
+        return False
+    keys = ("FEISHU_APP_ID", "FEISHU_APP_SECRET")
+    missing = [key for key in keys if not os.environ.get(key, "").strip()]
+    if warn and len(missing) == 1:
+        print(f"[feishu] 缺少 {missing[0]}，飞书暂未启用。请在 .env 补齐后重启。", flush=True)
+    return not missing
 
 
 def notify_failed(kb, startup_state=None):
@@ -470,14 +475,14 @@ def run_bot():
 def _run_bot():
     kb = kb_root()
 
-    feishu_enabled = _feishu_enabled()
+    feishu_enabled = _feishu_enabled(warn=True)
     startup_state = {}
 
     # 飞书通道和 Telegram 并行跑，两个入口共用同一套抓取与落盘
     if feishu_enabled:
         try:
             import feishu
-            # 轮询会立即写入所有可见群，提醒只能参考启动前的会话。
+            # 提醒只参考启动前已经确认的互动会话。
             startup_state = feishu._load_state() or {}
             threading.Thread(
                 target=feishu.start, args=(kb,), daemon=True, name="feishu",

@@ -27,14 +27,23 @@ def _session():
     return s
 
 
+def _valid_chat_id(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"oc_[A-Za-z0-9_-]+", value))
+
+
+def _whitelist_configured():
+    return bool(re.search(r"[^,，\s]", os.environ.get("FEISHU_CHAT_IDS", "")))
+
+
 def _allowed_chat_ids():
     raw = os.environ.get("FEISHU_CHAT_IDS", "")
-    return set(re.split(r"[,，\s]+", raw)) - {""}
+    return {item for item in re.split(r"[,，\s]+", raw) if _valid_chat_id(item)}
 
 
 def _chat_allowed(chat_id):
-    allowed = _allowed_chat_ids()
-    return bool(_string(chat_id)) and (not allowed or chat_id in allowed)
+    return bool(_string(chat_id)) and (
+        not _whitelist_configured() or chat_id in _allowed_chat_ids()
+    )
 
 
 def _credentials():
@@ -346,30 +355,51 @@ def _message_text(kind, raw):
 # --------------------------------------------------------------------------
 
 STATE_FILE = Path(__file__).resolve().parent / "feishu_state.json"
+_state_lock = threading.Lock()
+_CONFIRMED = "_confirmed_user_chats"
 
 
 def _load_state():
     try:
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) else {}
     except Exception:  # noqa: BLE001
         return {}
 
 
+def _confirmed_chats(state):
+    ids = state.get(_CONFIRMED)
+    return {item for item in ids if _valid_chat_id(item)} if isinstance(ids, list) else set()
+
+
+def _confirm_user_chat(chat_id):
+    if not _valid_chat_id(chat_id):
+        return
+    try:
+        with _state_lock:
+            state = _load_state()
+            confirmed = _confirmed_chats(state)
+            if chat_id not in confirmed:
+                state[_CONFIRMED] = sorted(confirmed | {chat_id})
+                _save_state(state)
+    except OSError as exc:
+        print(f"[feishu] 无法保存互动会话：{exc}", flush=True)
+
+
 def summary_targets(startup_state=None):
-    allowed = _allowed_chat_ids()
-    if allowed:
+    if _whitelist_configured():
+        allowed = _allowed_chat_ids()
+        if not allowed:
+            print("[feishu] FEISHU_CHAT_IDS 里没有有效的会话 ID，跳过失败提醒。", flush=True)
         return sorted(allowed)
 
-    # 状态值是补收时间，同一轮所有群都一样，不能据此判断最近互动。
+    # 顶层 chat_id 对应的时间只代表补收进度，即使从未互动也会有游标。
     state = _load_state() if startup_state is None else startup_state
-    if not isinstance(state, dict) or not state:
-        print("[feishu] 还没有已知会话，跳过失败提醒。", flush=True)
-        return []
-    if len(state) == 1:
-        chat_id, cursor = next(iter(state.items()))
-        if chat_id.strip() and type(cursor) is int and cursor >= 0:
-            return [chat_id]
-    print("[feishu] 无法确定该发给哪个会话，跳过失败提醒。请设置 FEISHU_CHAT_IDS。", flush=True)
+    confirmed = _confirmed_chats(state)
+    if len(confirmed) == 1:
+        return list(confirmed)
+    reason = "有多个互动会话" if confirmed else "还没有确认过的互动会话"
+    print(f"[feishu] {reason}，跳过失败提醒。可在 .env 设置 FEISHU_CHAT_IDS。", flush=True)
     return []
 
 
@@ -435,7 +465,9 @@ def backfill(kb):
     total = 0
 
     # 直接按白名单补收，避免漏掉群列表里没有的单聊，也不访问其他群。
-    chat_ids = sorted(_allowed_chat_ids()) or (chat.get("chat_id") for chat in _list_chats())
+    updates = {}
+    chat_ids = (sorted(_allowed_chat_ids()) if _whitelist_configured()
+                else (chat.get("chat_id") for chat in _list_chats()))
     for chat_id in chat_ids:
         if not chat_id:
             continue
@@ -470,9 +502,13 @@ def backfill(kb):
             except Exception as exc:  # noqa: BLE001
                 print(f"[feishu] 补收失败：{exc}", flush=True)
 
-        state[chat_id] = now
+        updates[chat_id] = now
 
-    _save_state(state)
+    # 网络请求期间可能收到实时消息，重新读取并只合并本轮游标。
+    with _state_lock:
+        latest = _load_state()
+        latest.update(updates)
+        _save_state(latest)
     if total:
         print(f"[feishu] 本次补收 {total} 个链接", flush=True)
 
@@ -523,6 +559,7 @@ def _handle_file(kb, chat_id, msg):
         path = store.save_file(kb, name, data, folder)
         store.git_commit(kb, path, f"file: {path.name}")
         send_text(chat_id, f"✅ 文件已存入 {folder}\n{path.name}\n{len(data):,} 字节")
+        return True
     except Exception as exc:  # noqa: BLE001
         send_text(chat_id, f"⚠️ 文件存入失败：{exc}"[:2000])
 
@@ -550,13 +587,17 @@ def _claim_message(mid):
         return True
 
 
-def _dispatch(kb, msg):
+def _dispatch(kb, msg, *, from_user=False):
     if not _chat_allowed(getattr(msg, "chat_id", None)):
         return
     kind = getattr(msg, "message_type", None)
     if kind in _MEDIA_TYPES:
-        return _handle_file(kb, msg.chat_id, msg)
+        if _handle_file(kb, msg.chat_id, msg) and from_user:
+            _confirm_user_chat(msg.chat_id)
+        return
     text, command = _parse_message(kind, getattr(msg, "content", None))
+    if from_user and text:
+        _confirm_user_chat(msg.chat_id)
     if command and text.lower() == "/chatid":
         try:
             send_text(msg.chat_id, (
@@ -579,13 +620,15 @@ def _dispatch(kb, msg):
 
 
 def _on_message(kb, event):
-    if getattr(getattr(event, "sender", None), "sender_type", "") == "app":
+    sender_type = getattr(getattr(event, "sender", None), "sender_type", "")
+    if sender_type == "app":
         return
     msg = getattr(event, "message", None)
     mid = _string(getattr(msg, "message_id", None))
     if not mid or not _chat_allowed(getattr(msg, "chat_id", None)) or not _claim_message(mid):
         return
-    threading.Thread(target=_dispatch, args=(kb, msg), daemon=True).start()
+    threading.Thread(target=_dispatch, args=(kb, msg),
+                     kwargs={"from_user": sender_type == "user"}, daemon=True).start()
 
 
 def start(kb):
@@ -594,7 +637,7 @@ def start(kb):
     from lark_oapi.api.im.v1 import P2ImMessageReceiveV1
 
     allowed = _allowed_chat_ids()
-    if allowed:
+    if _whitelist_configured():
         print(f"[feishu] 白名单模式（仅监听 {len(allowed)} 个指定会话）", flush=True)
     else:
         print("[feishu] 未设白名单（监听全部可见会话）", flush=True)
