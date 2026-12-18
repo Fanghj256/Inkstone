@@ -29,7 +29,7 @@ def _session():
 
 def _allowed_chat_ids():
     raw = os.environ.get("FEISHU_CHAT_IDS", "")
-    return {item.strip() for item in raw.replace("，", ",").split(",") if item.strip()}
+    return set(re.split(r"[,，\s]+", raw)) - {""}
 
 
 def _chat_allowed(chat_id):
@@ -353,6 +353,24 @@ def _load_state():
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
         return {}
+
+
+def summary_targets(startup_state=None):
+    allowed = _allowed_chat_ids()
+    if allowed:
+        return sorted(allowed)
+
+    # 状态值是补收时间，同一轮所有群都一样，不能据此判断最近互动。
+    state = _load_state() if startup_state is None else startup_state
+    if not isinstance(state, dict) or not state:
+        print("[feishu] 还没有已知会话，跳过失败提醒。", flush=True)
+        return []
+    if len(state) == 1:
+        chat_id, cursor = next(iter(state.items()))
+        if chat_id.strip() and type(cursor) is int and cursor >= 0:
+            return [chat_id]
+    print("[feishu] 无法确定该发给哪个会话，跳过失败提醒。请设置 FEISHU_CHAT_IDS。", flush=True)
+    return []
 
 
 def _save_state(state):

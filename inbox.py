@@ -291,39 +291,93 @@ def _serve(kb, auto_proxy=False):
                 print(f"[{time.strftime('%H:%M:%S')}] 处理消息出错：{exc}", flush=True)
 
 
-def notify_failed(kb):
-    """启动时把 failed/ 汇总发一条，别让失败静默堆着。"""
-    folder = kb / "002-references" / "failed"
-    if not folder.exists():
-        return
-    if not os.environ.get("TOKEN", "").strip():
-        return
+def _failure_line(path):
+    def short(value, limit):
+        if not isinstance(value, str):
+            return ""
+        value = " ".join(value.split()).encode("utf-8", "replace").decode("utf-8")
+        return value if len(value) <= limit else value[:limit - 1] + "…"
 
-    files = sorted(folder.glob("*.json"))
+    try:
+        record = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return f"· {path.name}\n  这条记录读不出来。"
+    if not isinstance(record, dict):
+        record = {}
+    label = short(record.get("url"), 160) or short(record.get("title"), 160) or path.name
+    reason = short(record.get("error"), 100) or "没有记录原因"
+    return f"· {label}\n  {reason}"
+
+
+def _failed_summary(files):
+    text = f"上次有 {len(files)} 条内容没抓成功。\n"
+    shown = 0
+    for path in files[:10]:
+        line = _failure_line(path)
+        # 飞书截到 3000 字，留出位置给剩余条数和处理提示。
+        if len(text) + len(line) + 1 > 2850:
+            break
+        text += "\n" + line
+        shown += 1
+    if shown < len(files):
+        text += f"\n\n其余 {len(files) - shown} 条请直接查看 002-references/failed/ 文件夹。"
+    return text + "\n\n想重试就把原链接再发给我。处理完或不需要了，删掉 002-references/failed/ 里对应的文件就好。"
+
+
+def _feishu_enabled():
+    return (bool(os.environ.get("FEISHU_APP_ID", "").strip())
+            and os.environ.get("FEISHU_ENABLED", "1").strip() != "0")
+
+
+def notify_failed(kb, startup_state=None):
+    folder = kb / "002-references" / "failed"
+    try:
+        files = sorted((p for p in folder.glob("*.json") if p.is_file()), reverse=True)
+    except OSError as exc:
+        print(f"读取失败清单出错：{exc}", flush=True)
+        return
     if not files:
         return
+    text = _failed_summary(files)
+    telegram = (os.environ.get("TOKEN", "").strip()
+                and os.environ.get("TELEGRAM_ENABLED", "1").strip() != "0")
+    feishu_enabled = _feishu_enabled()
+    if telegram and feishu_enabled:
+        # Telegram 代理超时时，飞书仍可立即发送。
+        worker = threading.Thread(target=_notify_telegram, args=(text,), daemon=True)
+        worker.start()
+        _notify_feishu(text, startup_state)
+        worker.join()
+    elif telegram:
+        _notify_telegram(text)
+    elif feishu_enabled:
+        _notify_feishu(text, startup_state)
 
-    lines = []
-    for f in files[-10:]:
-        try:
-            d = json.loads(f.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            continue
-        lines.append(f"· {str(d.get('url', ''))[:90]}\n  {str(d.get('error', ''))[:100]}")
 
-    text = f"⚠️ failed/ 里有 {len(files)} 条抓取失败记录"
-    if lines:
-        text += "，最近 10 条：\n\n" + "\n".join(lines)
-    text += "\n\n重跑：python inbox.py --url <链接>；处理完可以把对应 json 删掉。"
+def _notify_telegram(text):
     try:
-        tg.send(text[:4000])
+        tg.send(text)
     except Exception as exc:  # noqa: BLE001
-        print(f"失败汇总发送失败：{exc}", flush=True)
+        print(f"[telegram] 失败提醒没发出去：{exc}", flush=True)
 
 
-def _delayed_summary(kb):
+def _notify_feishu(text, startup_state):
+    try:
+        import feishu
+        targets = feishu.summary_targets(startup_state)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[feishu] 无法确定失败提醒的接收会话：{exc}", flush=True)
+        return
+    for chat_id in targets:
+        try:
+            feishu.send_text(chat_id, text)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[feishu] 失败提醒没发到 {chat_id}：{exc}", flush=True)
+
+
+def _delayed_summary(kb, startup_state):
     time.sleep(5)
-    notify_failed(kb)
+    notify_failed(kb, startup_state)
 
 
 def _proxy_url(port):
@@ -416,15 +470,15 @@ def run_bot():
 def _run_bot():
     kb = kb_root()
 
-    feishu_enabled = (
-        bool(os.environ.get("FEISHU_APP_ID", "").strip())
-        and os.environ.get("FEISHU_ENABLED", "1").strip() != "0"
-    )
+    feishu_enabled = _feishu_enabled()
+    startup_state = {}
 
     # 飞书通道和 Telegram 并行跑，两个入口共用同一套抓取与落盘
     if feishu_enabled:
         try:
             import feishu
+            # 轮询会立即写入所有可见群，提醒只能参考启动前的会话。
+            startup_state = feishu._load_state() or {}
             threading.Thread(
                 target=feishu.start, args=(kb,), daemon=True, name="feishu",
             ).start()
@@ -432,7 +486,7 @@ def _run_bot():
         except Exception as exc:  # noqa: BLE001
             print(f"[feishu] 启动失败：{exc}", flush=True)
 
-    threading.Thread(target=_delayed_summary, args=(kb,), daemon=True).start()
+    threading.Thread(target=_delayed_summary, args=(kb, startup_state), daemon=True).start()
 
     telegram_enabled = os.environ.get("TELEGRAM_ENABLED", "1").strip() != "0"
     if not telegram_enabled:
