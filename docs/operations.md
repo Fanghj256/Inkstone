@@ -30,14 +30,14 @@ python -m pip install -r requirements.txt
 > 新手建议直接看零基础分步版的 [Windows + 飞书“1 人免费团队”保姆教程](feishu-windows-quickstart.md)，并直接使用 [一键导入权限清单](feishu-permissions.json)。
 
 1. 用有权管理应用的账号（或个人免费创建的 1 人团队）进入[飞书开放平台](https://open.feishu.cn)，选择所在组织，创建企业自建应用并启用机器人。
-2. 在「权限管理 → 批量导入/导出权限」直接导入 [feishu-permissions.json](feishu-permissions.json)，或手动勾选以下 6 项最小租户权限：
+2. 在「权限管理 → 批量导入/导出权限」直接导入 [feishu-permissions.json](feishu-permissions.json)，或手动勾选以下 6 项**推荐权限清单**（稳妥覆盖群聊收发、补漏、单聊与附件，不含用户权限）：
    - 列群：`im:chat:readonly`
-   - 读写消息与读群历史：`im:message`、`im:message.group_msg`（群收信和关机补收必选）
+   - 读写消息与读群历史：`im:message`、`im:message.group_msg`（群收信和关机补收需要）
    - 接收单聊消息：`im:message.p2p_msg:readonly`
-   - 发回执与文件消息：`im:message:send_as_bot`
+   - 发回执与文件消息：`im:message:send_as_bot`（飞书发消息 API 对 `im:message` 与 `im:message:send_as_bot` 属二选一关系，一并保留更稳妥）
    - 收发图片与文件附件：`im:resource`
 3. 在本地 `.env` 填好 `KB_ROOT`、`FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`（推荐运行 `uv run python manage.py init`），运行 `uv run inbox.py` 建立连接。
-4. 保持本地程序运行，再保存长连接事件 `im.message.receive_v1`。点「版本管理与发布 → 创建版本 → 确认发布」，按组织要求完成审批。每次改权限或事件后都要重新发布。
+4. 保持本地程序运行，再保存长连接事件 `im.message.receive_v1`。首次配完权限和事件后，点「版本管理与发布 → 创建版本 → 确认发布」（个人 1 人团队自己就是管理员无需找公司审批；组织应用按组织要求完成审核）。后续再改动时，若免审权限未即时开通或页面出现「待发布」/审核提示，按页面提示创建新版本并发布。
 5. 把机器人加入专用群，发 `/chatid`，把返回的群 ID 填入 `FEISHU_CHAT_IDS`，重启程序再发一条纯文本链接。长连接不需要公网 IP 或域名。
 
 [飞书适配器](../feishu.py)会遍历机器人可见的群，`CHAT_ID` 只限制 Telegram。只让机器人进入你愿意归档的群。

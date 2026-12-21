@@ -31,14 +31,14 @@ If using uv with video support, keep `uv run --extra video` for launch and maint
 > For a beginner-friendly walkthrough using a free personal 1-person team on Windows, see the [Windows + Feishu quickstart guide](feishu-windows-quickstart.md) (Chinese step-by-step guide) and the [one-click Feishu permissions JSON](feishu-permissions.json).
 
 1. Sign in to the [Feishu developer console](https://open.feishu.cn) with an account that can manage apps (or a free personal team you created). Select your organization, create a custom app and enable the bot capability.
-2. In **Permissions & Scopes → Batch Import/Export**, import [feishu-permissions.json](feishu-permissions.json) directly, or enable these 6 minimal tenant scopes manually:
+2. In **Permissions & Scopes → Batch Import/Export**, import [feishu-permissions.json](feishu-permissions.json) directly, or enable this 6-scope **recommended permission set** manually (reliably covers group messaging, catch-up, 1-on-1 DMs and attachments, with no user scopes):
    - List groups: `im:chat:readonly`
-   - Read/send messages and group history: `im:message`, `im:message.group_msg` (required for group capture and downtime recovery)
+   - Read/send messages and group history: `im:message`, `im:message.group_msg` (needed for group capture and downtime recovery)
    - Read 1-on-1 direct messages to the bot: `im:message.p2p_msg:readonly`
-   - Send receipts and file messages: `im:message:send_as_bot`
+   - Send receipts and file messages: `im:message:send_as_bot` (Feishu's send-message API accepts either `im:message` or `im:message:send_as_bot`; including both keeps setup predictable)
    - Download/upload image and file attachments: `im:resource`
 3. Set `KB_ROOT`, `FEISHU_APP_ID` and `FEISHU_APP_SECRET` in `.env` (or run `uv run python manage.py init`). Run `uv run inbox.py` to open the connection.
-4. Keep Inkstone running while saving the persistent connection event `im.message.receive_v1`. Create and publish a version and complete any required approval. Publish again after every permission or event change.
+4. Keep Inkstone running while saving the persistent connection event `im.message.receive_v1`. After the initial permission and event setup, create and publish a version (in a personal 1-person team you are the admin so no company approval is needed; org apps follow org review). For later changes, if a permission does not take effect immediately or the console shows a pending publish/review prompt, create and publish a new version as prompted.
 5. Invite the bot to a dedicated group, send `/chatid` and set `FEISHU_CHAT_IDS` to the returned ID. Restart Inkstone and post a link as plain text. No public IP address or domain is required.
 
 The [Feishu adapter](../feishu.py) checks groups visible to the bot. `CHAT_ID` only restricts Telegram. Limit membership to groups you intend to archive.
