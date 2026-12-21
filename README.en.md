@@ -125,7 +125,7 @@ The bot prints its data directory at startup. On Windows, look in `%LOCALAPPDATA
 
 ## How a link reaches disk
 
-![Inkstone v0.2.0 Feishu-first architecture overview: Feishu group direct input → persistent events and backfill → web, video and file pipelines → local Markdown KB with automatic Git commits](assets/readme/workflow-feishu-en.svg)
+![Inkstone · 4 Steps from Feishu Message to Local Knowledge Base: Send via Feishu → Always-On Guard → Clean Extraction → Local Archive Ready](assets/readme/workflow-feishu-en.svg)
 
 > Explore the full offline-ready [interactive architecture diagram](docs/architecture.html) in a browser (Chinese, with theme toggle, guided views, and source links).
 

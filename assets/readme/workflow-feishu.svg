@@ -1,160 +1,172 @@
 <svg xmlns="http://www.w3.org/2000/svg"
-     width="1200" height="560" viewBox="0 0 1200 560"
+     width="1200" height="580" viewBox="0 0 1200 580"
      role="img" aria-labelledby="title desc">
-  <title id="title">Inkstone 砚台 v0.2.0 飞书主力架构总览</title>
-  <desc id="desc">展示从手机飞书专属群国内直连发送链接、图文卡片、随手记、附件与视频，经由 feishu.py 长连接与群历史补收守护、channels.py、sources/ 与根目录 video.py 内容整理，最终通过 store.py 原子写入本地 Markdown 知识库并自动 Git 提交的完整闭环，以及独立运行数据与 manage.py init/doctor 运维能力。</desc>
+  <title id="title">Inkstone 砚台 · 4 步跑通从飞书消息到本地知识库</title>
+  <desc id="desc">展示 Inkstone 砚台的四步工作流：手机飞书专属群国内直连发送网页、卡片、随手记、图片与视频（保留 Telegram 可选副通道）；后台长连接实时接收并通过群历史关机补收；按来源提取干净正文、归档附件与可选视频转写截图；最终按 001 至 004 目录落盘纯 Markdown 并自动 Git 提交，配合运行数据与代码分离及 manage.py init 与 doctor 工具。</desc>
 
   <defs>
     <style>
-      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+      .sans { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     </style>
+    <filter id="card-shadow" x="-3%" y="-4%" width="106%" height="110%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4.5" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
   </defs>
 
-  <!-- Self-contained Inkstone container: consistent readability on GitHub light & dark -->
-  <rect x="0" y="0" width="1200" height="560" rx="22" fill="#0f1724"/>
-  <rect x="1" y="1" width="1198" height="558" rx="21" fill="none" stroke="#253246" stroke-width="1.5"/>
+  <!-- Main pure-white rounded card with transparent outer margin for GitHub light & dark -->
+  <rect x="12" y="12" width="1176" height="556" rx="22" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2" filter="url(#card-shadow)"/>
 
   <!-- Header -->
-  <g id="header" transform="translate(32 28)">
-    <rect x="0" y="0" width="174" height="28" rx="14" fill="#1c222d" stroke="#5a472a" stroke-width="1.2"/>
-    <circle cx="16" cy="14" r="3.5" fill="#e6b46b"/>
-    <text x="28" y="19" class="mono" font-size="13.5" font-weight="600" fill="#e6b46b">v0.2.0 · 飞书主力</text>
+  <g id="header">
+    <text x="48" y="64" class="sans" font-size="24" font-weight="700" fill="#0F172A">4 步跑通 · 从飞书消息到本地知识库</text>
+    <text x="48" y="90" class="sans" font-size="14" fill="#64748B">纯本地 Markdown 沉淀 · Git 自动记录版本 · 保留一手原文细节</text>
 
-    <rect x="854" y="0" width="282" height="28" rx="14" fill="#13262b" stroke="#2d5f63" stroke-width="1.2"/>
-    <text x="995" y="19" text-anchor="middle" class="sans" font-size="13.5" font-weight="500" fill="#7cd4c5">国内直连免代理 · 一手原文不改写</text>
-
-    <text x="0" y="64" class="sans" font-size="25" font-weight="700" fill="#f3efe6">手机飞书随手发 → 本地 Markdown 知识库 + Git 自动归档</text>
+    <!-- Top-right badge -->
+    <rect x="908" y="44" width="244" height="32" rx="16" fill="#EFF4FF" stroke="#D6E4FF" stroke-width="1"/>
+    <circle cx="927" cy="60" r="3.5" fill="#3370FF"/>
+    <text x="939" y="65" class="sans" font-size="13" font-weight="600" fill="#245BDB">国内免代理 · 一手原文不改写</text>
   </g>
 
-  <!-- Step 1: Feishu Primary Input -->
-  <g id="stage-input" transform="translate(32 114)">
-    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
-    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#6fd6c8"/>
+  <!-- Step 01 -->
+  <g id="step-1" transform="translate(48 118)">
+    <rect x="0" y="0" width="258" height="284" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+    <rect x="20" y="20" width="38" height="24" rx="8" fill="#EFF4FF" stroke="#D6E4FF" stroke-width="1"/>
+    <text x="39" y="36.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#3370FF">01</text>
 
-    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#6fd6c8">01 · 输入端（主力）</text>
-    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">手机飞书专属群</text>
+    <text x="20" y="72" class="sans" font-size="18.5" font-weight="700" fill="#0F172A">随手发给飞书</text>
+    <line x1="20" y1="90" x2="238" y2="90" stroke="#E2E8F0" stroke-width="1"/>
 
-    <rect x="18" y="78" width="164" height="24" rx="6" fill="#13282e" stroke="#2a595e" stroke-width="1"/>
-    <text x="28" y="94.5" class="sans" font-size="13" font-weight="500" fill="#89e0d3">国内直连 · 无需代理</text>
+    <!-- Bullet 1 -->
+    <circle cx="25" cy="118" r="3" fill="#3370FF"/>
+    <text x="38" y="123" class="sans" font-size="14" fill="#334155">专属群国内直连，无需代理</text>
 
-    <g class="sans" font-size="15.5" fill="#d5dce6">
-      <text x="18" y="132">· 网页链接与公众号文章</text>
-      <text x="18" y="160">· 微信 / B 站卡片与富文本</text>
-      <text x="18" y="188">· 纯文字随手记与 /note</text>
-      <text x="18" y="216">· 图片 / 文件附件与视频</text>
-    </g>
+    <!-- Bullet 2 -->
+    <circle cx="25" cy="158" r="3" fill="#3370FF"/>
+    <text x="38" y="163" class="sans" font-size="14" fill="#334155">支持网页、转发图文卡片、</text>
+    <text x="38" y="184" class="sans" font-size="14" fill="#334155">随手记、图片与视频</text>
 
-    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
-    <text x="18" y="266" class="sans" font-size="13.5" fill="#8b9bb1">可选副通道：Telegram</text>
-    <text x="18" y="285" class="mono" font-size="12.5" fill="#6e7f96">tg.py · inbox.py 探测代理</text>
+    <!-- Bullet 3 -->
+    <circle cx="25" cy="222" r="3" fill="#3370FF"/>
+    <text x="38" y="227" class="sans" font-size="14" fill="#334155">保留 Telegram 作为</text>
+    <text x="38" y="248" class="sans" font-size="14" fill="#334155">可选副通道</text>
   </g>
 
-  <!-- Arrow 1 -> 2 -->
-  <g stroke="#6fd6c8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="299" y1="262" x2="319" y2="262"/>
-    <polyline points="313,256 320,262 313,268"/>
+  <!-- Connector 1 -> 2 -->
+  <g stroke="#CBD5E1" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="311" y1="260" x2="325" y2="260"/>
+    <polyline points="320,255 326,260 320,265"/>
   </g>
 
-  <!-- Step 2: Ingress & Guard -->
-  <g id="stage-ingress" transform="translate(323 114)">
-    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
-    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#e6b46b"/>
+  <!-- Step 02 -->
+  <g id="step-2" transform="translate(330 118)">
+    <rect x="0" y="0" width="258" height="284" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+    <rect x="20" y="20" width="38" height="24" rx="8" fill="#EFF4FF" stroke="#D6E4FF" stroke-width="1"/>
+    <text x="39" y="36.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#3370FF">02</text>
 
-    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#e6b46b">02 · 接入与守护</text>
-    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">长连接 + 关机补漏</text>
+    <text x="20" y="72" class="sans" font-size="18.5" font-weight="700" fill="#0F172A">后台守护不漏收</text>
+    <line x1="20" y1="90" x2="238" y2="90" stroke="#E2E8F0" stroke-width="1"/>
 
-    <rect x="18" y="78" width="196" height="24" rx="6" fill="#262119" stroke="#5b4829" stroke-width="1"/>
-    <text x="28" y="94.5" class="mono" font-size="12.5" font-weight="500" fill="#ecc484">im.message.receive_v1</text>
+    <!-- Bullet 1 -->
+    <circle cx="25" cy="118" r="3" fill="#3370FF"/>
+    <text x="38" y="123" class="sans" font-size="14" fill="#334155">长连接实时接收</text>
+    <text x="38" y="143" class="mono" font-size="12" fill="#475569">im.message.receive_v1</text>
 
-    <g class="sans" font-size="15" fill="#d5dce6">
-      <text x="18" y="128">· /chatid 查群 ID 填入</text>
-      <text x="28" y="147"><tspan class="mono" font-size="13" fill="#ecc484">FEISHU_CHAT_IDS</tspan><tspan font-size="14"> 白名单</tspan></text>
-      <text x="18" y="174">· 建进度后按群历史补收</text>
-      <text x="18" y="200">· 并发文件锁与凭证续期</text>
-      <text x="18" y="226">· 启动按接收方推失败提醒</text>
-    </g>
+    <!-- Bullet 2 -->
+    <circle cx="25" cy="174" r="3" fill="#3370FF"/>
+    <text x="38" y="179" class="sans" font-size="13.5" fill="#334155"><tspan class="mono" font-size="12.5" fill="#245BDB">/chatid</tspan> 查群 ID 填入</text>
+    <text x="38" y="200" class="sans" font-size="13.5" fill="#334155"><tspan class="mono" font-size="12" fill="#245BDB">FEISHU_CHAT_IDS</tspan> 锁白名单</text>
 
-    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
-    <text x="18" y="266" class="mono" font-size="13" fill="#9fb0c7">feishu.py · inbox.py</text>
-    <text x="18" y="285" class="sans" font-size="13" fill="#6e7f96">channels.py 统一分派回执</text>
+    <!-- Bullet 3 -->
+    <circle cx="25" cy="231" r="3" fill="#3370FF"/>
+    <text x="38" y="236" class="sans" font-size="13.5" fill="#334155">建进度后按可读群历史补收，</text>
+    <text x="38" y="257" class="sans" font-size="13.5" fill="#334155">启动按接收方推失败提醒</text>
   </g>
 
-  <!-- Arrow 2 -> 3 -->
-  <g stroke="#e6b46b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="590" y1="262" x2="610" y2="262"/>
-    <polyline points="604,256 611,262 604,268"/>
+  <!-- Connector 2 -> 3 -->
+  <g stroke="#CBD5E1" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="593" y1="260" x2="607" y2="260"/>
+    <polyline points="602,255 608,260 602,265"/>
   </g>
 
-  <!-- Step 3: Content Pipelines -->
-  <g id="stage-process" transform="translate(614 114)">
-    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
-    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#7aa8e8"/>
+  <!-- Step 03 -->
+  <g id="step-3" transform="translate(612 118)">
+    <rect x="0" y="0" width="258" height="284" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+    <rect x="20" y="20" width="38" height="24" rx="8" fill="#F0FDFA" stroke="#CCFBF1" stroke-width="1"/>
+    <text x="39" y="36.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#0F766E">03</text>
 
-    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#7aa8e8">03 · 内容整理层</text>
-    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">正文 · 视频 · 附件</text>
+    <text x="20" y="72" class="sans" font-size="18.5" font-weight="700" fill="#0F172A">自动整理成笔记</text>
+    <line x1="20" y1="90" x2="238" y2="90" stroke="#E2E8F0" stroke-width="1"/>
 
-    <rect x="18" y="78" width="186" height="24" rx="6" fill="#182336" stroke="#314e75" stroke-width="1"/>
-    <text x="28" y="94.5" class="mono" font-size="12.5" font-weight="500" fill="#9ec2f2">sources/ · video.py</text>
+    <!-- Bullet 1 -->
+    <circle cx="25" cy="118" r="3" fill="#0F766E"/>
+    <text x="38" y="123" class="sans" font-size="14" fill="#334155">按来源提取干净正文，</text>
+    <text x="38" y="144" class="sans" font-size="14" fill="#334155">图片与附件原样归档</text>
 
-    <g class="sans" font-size="15.5" fill="#d5dce6">
-      <text x="18" y="132">· 按域名提取一手正文</text>
-      <text x="18" y="160">· ego-browser 兜底动态页</text>
-      <text x="18" y="188">· 视频转录与关键帧截图</text>
-      <text x="18" y="216">· 附件归档与失败清单留痕</text>
-    </g>
+    <!-- Bullet 2 -->
+    <circle cx="25" cy="178" r="3" fill="#0F766E"/>
+    <text x="38" y="183" class="sans" font-size="13.5" fill="#334155">可选 <tspan class="mono" font-size="12" fill="#0F766E">--extra video</tspan></text>
+    <text x="38" y="204" class="sans" font-size="13.5" fill="#334155">转写视频并截取关键帧</text>
 
-    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
-    <text x="18" y="266" class="mono" font-size="13" fill="#9fb0c7">--extra video · /learn</text>
-    <text x="18" y="285" class="sans" font-size="13" fill="#6e7f96">网页同步抓 · 视频单队列</text>
+    <!-- Bullet 3 -->
+    <circle cx="25" cy="236" r="3" fill="#0F766E"/>
+    <text x="38" y="241" class="sans" font-size="13.5" fill="#334155">抓取失败单独记录在</text>
+    <text x="38" y="261" class="mono" font-size="12" fill="#475569">002-references/failed/</text>
   </g>
 
-  <!-- Arrow 3 -> 4 -->
-  <g stroke="#7aa8e8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="881" y1="262" x2="901" y2="262"/>
-    <polyline points="895,256 902,262 895,268"/>
+  <!-- Connector 3 -> 4 -->
+  <g stroke="#CBD5E1" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="875" y1="260" x2="889" y2="260"/>
+    <polyline points="884,255 890,260 884,265"/>
   </g>
 
-  <!-- Step 4: Local Markdown KB + Git -->
-  <g id="stage-kb" transform="translate(905 114)">
-    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
-    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#7bc993"/>
+  <!-- Step 04 -->
+  <g id="step-4" transform="translate(894 118)">
+    <rect x="0" y="0" width="258" height="284" rx="16" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+    <rect x="20" y="20" width="38" height="24" rx="8" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+    <text x="39" y="36.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#059669">04</text>
 
-    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#7bc993">04 · 本地沉淀</text>
-    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">Markdown + Git</text>
+    <text x="20" y="72" class="sans" font-size="18.5" font-weight="700" fill="#0F172A">本地沉淀随时用</text>
+    <line x1="20" y1="90" x2="238" y2="90" stroke="#E2E8F0" stroke-width="1"/>
 
-    <rect x="18" y="78" width="186" height="24" rx="6" fill="#162921" stroke="#2d5f47" stroke-width="1"/>
-    <text x="28" y="94.5" class="mono" font-size="12.5" font-weight="500" fill="#98dfb0">store.py · KB_ROOT</text>
+    <!-- Bullet 1 -->
+    <circle cx="25" cy="118" r="3" fill="#10B981"/>
+    <text x="38" y="123" class="sans" font-size="14" fill="#334155">按 <tspan class="mono" font-size="13" fill="#0F766E">001–004</tspan> 四层目录</text>
+    <text x="38" y="144" class="sans" font-size="14" fill="#334155">落盘纯文本 Markdown</text>
 
-    <g class="mono" font-size="13" fill="#d5dce6">
-      <text x="18" y="128"><tspan fill="#98dfb0">001-inbox/</tspan><tspan class="sans" fill="#b7c3d4">  随手记</tspan></text>
-      <text x="18" y="152"><tspan fill="#98dfb0">002-references/raw/</tspan></text>
-      <text x="18" y="176"><tspan fill="#98dfb0">002-references/files/</tspan></text>
-      <text x="18" y="200"><tspan fill="#e6b46b">002-references/failed/</tspan></text>
-      <text x="18" y="224"><tspan fill="#98dfb0">003-notes/</tspan><tspan class="sans" fill="#6e7f96"> · </tspan><tspan fill="#98dfb0">004-archive/</tspan></text>
-    </g>
+    <!-- Bullet 2 -->
+    <circle cx="25" cy="178" r="3" fill="#10B981"/>
+    <text x="38" y="183" class="sans" font-size="14" fill="#334155">URL 自动去重，每次入库</text>
+    <text x="38" y="204" class="sans" font-size="14" fill="#334155">自动 Git 提交版本记录</text>
 
-    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
-    <text x="18" y="266" class="sans" font-size="13.5" fill="#9fb0c7">URL 去重 · 原子写 · git commit</text>
-    <text x="18" y="285" class="sans" font-size="13" fill="#6e7f96">Obsidian / Cursor / AI 检索</text>
+    <!-- Bullet 3 -->
+    <circle cx="25" cy="236" r="3" fill="#10B981"/>
+    <text x="38" y="241" class="sans" font-size="14" fill="#334155">Obsidian / Cursor / AI</text>
+    <text x="38" y="261" class="sans" font-size="14" fill="#334155">打开目录即可直接读取</text>
   </g>
 
-  <!-- Bottom Independent Ops & Runtime Data Strip -->
-  <g id="ops-strip" transform="translate(32 434)">
-    <!-- Left: Runtime Data Separation -->
-    <rect x="0" y="0" width="554" height="94" rx="14" fill="#131c2b" stroke="#263449" stroke-width="1.2"/>
-    <text x="20" y="30" class="sans" font-size="16" font-weight="700" fill="#f3efe6">独立运行数据（与代码目录分离）</text>
-    <text x="316" y="30" class="mono" font-size="13" fill="#7cd4c5">runtime_paths.py</text>
-    <text x="20" y="56" class="sans" font-size="14.5" fill="#b7c3d4">Windows 默认存于 <tspan class="mono" fill="#e6b46b">%LOCALAPPDATA%\Inkstone</tspan>（可用 INKSTONE_DATA_DIR 指定）</text>
-    <text x="20" y="79" class="sans" font-size="14" fill="#8b9bb1">独立保存 <tspan class="mono" fill="#cfd8e3">inbox.log</tspan> 与 <tspan class="mono" fill="#cfd8e3">feishu_state.json</tspan>，更新代码不影响补收进度</text>
+  <!-- Bottom Feature Strips -->
+  <g id="bottom-strips" transform="translate(48 424)">
+    <!-- Strip 1: Runtime data separation -->
+    <rect x="0" y="0" width="540" height="112" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+    <rect x="0" y="18" width="4" height="76" rx="2" fill="#3370FF"/>
 
-    <!-- Right: Setup & Doctor -->
-    <rect x="582" y="0" width="554" height="94" rx="14" fill="#131c2b" stroke="#263449" stroke-width="1.2"/>
-    <text x="602" y="30" class="sans" font-size="16" font-weight="700" fill="#f3efe6">一键初始化与只读体检</text>
-    <text x="804" y="30" class="mono" font-size="13" fill="#e6b46b">setup_cli · doctor · windows_status</text>
-    <text x="602" y="56" class="mono" font-size="14" fill="#98dfb0">manage.py init</text>
-    <text x="748" y="56" class="sans" font-size="14" fill="#b7c3d4">交互式配置 .env、复制知识库模板并初始化 Git</text>
-    <text x="602" y="79" class="mono" font-size="14" fill="#9ec2f2">manage.py doctor</text>
-    <text x="748" y="79" class="sans" font-size="13.5" fill="#8b9bb1">默认联网核查飞书权限，--offline 跳过联网检查</text>
+    <text x="22" y="34" class="sans" font-size="15.5" font-weight="700" fill="#0F172A">运行数据与代码分离</text>
+    <rect x="424" y="17" width="96" height="22" rx="11" fill="#EFF4FF"/>
+    <text x="472" y="32" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#245BDB">升级不丢记录</text>
+
+    <text x="22" y="64" class="sans" font-size="13.5" fill="#475569">Windows 默认存 <tspan class="mono" font-size="12.5" fill="#0F172A">%LOCALAPPDATA%\Inkstone</tspan>（<tspan class="mono" font-size="12" fill="#334155">inbox.log</tspan> 与 <tspan class="mono" font-size="12" fill="#334155">feishu_state.json</tspan>）</text>
+    <text x="22" y="90" class="sans" font-size="13" fill="#64748B">可用 <tspan class="mono" font-size="12" fill="#334155">INKSTONE_DATA_DIR</tspan> 自定义目录，更新程序不影响补收进度</text>
+
+    <!-- Strip 2: One-click setup & doctor -->
+    <rect x="564" y="0" width="540" height="112" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+    <rect x="564" y="18" width="4" height="76" rx="2" fill="#0F766E"/>
+
+    <text x="586" y="34" class="sans" font-size="15.5" font-weight="700" fill="#0F172A">一键配置与只读体检</text>
+    <rect x="988" y="17" width="96" height="22" rx="11" fill="#F0FDFA"/>
+    <text x="1036" y="32" text-anchor="middle" class="sans" font-size="11.5" font-weight="600" fill="#0F766E">不发测试消息</text>
+
+    <text x="586" y="64" class="sans" font-size="13.5" fill="#475569"><tspan class="mono" font-size="12.5" font-weight="600" fill="#245BDB">manage.py init</tspan> · 中文问答配好 <tspan class="mono" font-size="12" fill="#334155">.env</tspan>，自动复制模板并建 Git 仓库</text>
+    <text x="586" y="90" class="sans" font-size="13" fill="#64748B"><tspan class="mono" font-size="12.5" font-weight="600" fill="#0F766E">manage.py doctor</tspan> · 默认联网核查飞书权限（加 <tspan class="mono" font-size="12" fill="#334155">--offline</tspan> 跳过联网检查）</text>
   </g>
 </svg>
