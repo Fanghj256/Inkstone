@@ -119,7 +119,7 @@ uv run inbox.py
 
 ## 一条链接怎么入库
 
-![Inkstone 砚台 · 4 步跑通从飞书消息到本地知识库：随手发给飞书 → 后台守护不漏收 → 自动整理成笔记 → 本地沉淀随时用](assets/readme/workflow-feishu.svg)
+![Inkstone 砚台 · 4 步跑通从飞书消息到本地知识库：随手发给飞书 → 长连接与群历史补收 → 自动整理成笔记 → 本地沉淀随时用](assets/readme/workflow-feishu.svg)
 
 > 完整可交互版见 [交互式架构原理图](docs/architecture.html)（下载后可离线用浏览器打开，支持深浅主题切换、视角聚焦与源码跳转）。
 

@@ -2,7 +2,7 @@
      width="1200" height="580" viewBox="0 0 1200 580"
      role="img" aria-labelledby="title desc">
   <title id="title">Inkstone 砚台 · 4 步跑通从飞书消息到本地知识库</title>
-  <desc id="desc">展示 Inkstone 砚台的四步工作流：手机飞书专属群国内直连发送网页、卡片、随手记、图片与视频（保留 Telegram 可选副通道）；后台长连接实时接收并通过群历史关机补收；按来源提取干净正文、归档附件与可选视频转写截图；最终按 001 至 004 目录落盘纯 Markdown 并自动 Git 提交，配合运行数据与代码分离及 manage.py init 与 doctor 工具。</desc>
+  <desc id="desc">展示 Inkstone 砚台的四步工作流：手机飞书专属群国内直连发送网页、卡片、随手记、图片与视频链接（保留 Telegram 可选副通道）；后台长连接实时接收并通过群历史关机补收；按来源提取干净正文、归档附件与可选视频转写截图；最终在四层知识库内保存 Markdown（自动写入 001–003，004-archive/ 用于已发布内容归档），已初始化 Git 时自动提交，配合运行数据与代码分离及 manage.py init 与 doctor 工具。</desc>
 
   <defs>
     <style>
@@ -44,7 +44,7 @@
     <!-- Bullet 2 -->
     <circle cx="25" cy="158" r="3" fill="#3370FF"/>
     <text x="38" y="163" class="sans" font-size="14" fill="#334155">支持网页、转发图文卡片、</text>
-    <text x="38" y="184" class="sans" font-size="14" fill="#334155">随手记、图片与视频</text>
+    <text x="38" y="184" class="sans" font-size="14" fill="#334155">随手记、图片与视频链接</text>
 
     <!-- Bullet 3 -->
     <circle cx="25" cy="222" r="3" fill="#3370FF"/>
@@ -64,7 +64,7 @@
     <rect x="20" y="20" width="38" height="24" rx="8" fill="#EFF4FF" stroke="#D6E4FF" stroke-width="1"/>
     <text x="39" y="36.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#3370FF">02</text>
 
-    <text x="20" y="72" class="sans" font-size="18.5" font-weight="700" fill="#0F172A">后台守护不漏收</text>
+    <text x="20" y="72" class="sans" font-size="18.5" font-weight="700" fill="#0F172A">长连接与群历史补收</text>
     <line x1="20" y1="90" x2="238" y2="90" stroke="#E2E8F0" stroke-width="1"/>
 
     <!-- Bullet 1 -->
@@ -131,13 +131,13 @@
 
     <!-- Bullet 1 -->
     <circle cx="25" cy="118" r="3" fill="#10B981"/>
-    <text x="38" y="123" class="sans" font-size="14" fill="#334155">按 <tspan class="mono" font-size="13" fill="#0F766E">001–004</tspan> 四层目录</text>
-    <text x="38" y="144" class="sans" font-size="14" fill="#334155">落盘纯文本 Markdown</text>
+    <text x="38" y="123" class="sans" font-size="13.5" fill="#334155">在四层知识库内保存 Markdown</text>
+    <text x="38" y="144" class="sans" font-size="13.5" fill="#334155">已初始化 Git 时自动提交</text>
 
     <!-- Bullet 2 -->
     <circle cx="25" cy="178" r="3" fill="#10B981"/>
-    <text x="38" y="183" class="sans" font-size="14" fill="#334155">URL 自动去重，每次入库</text>
-    <text x="38" y="204" class="sans" font-size="14" fill="#334155">自动 Git 提交版本记录</text>
+    <text x="38" y="183" class="sans" font-size="13.5" fill="#334155">URL 去重，自动写入 <tspan class="mono" font-size="12" fill="#0F766E">001–003</tspan></text>
+    <text x="38" y="204" class="sans" font-size="13.5" fill="#334155"><tspan class="mono" font-size="12" fill="#0F766E">004-archive/</tspan> 用于发布归档</text>
 
     <!-- Bullet 3 -->
     <circle cx="25" cy="236" r="3" fill="#10B981"/>

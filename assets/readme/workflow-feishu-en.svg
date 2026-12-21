@@ -2,7 +2,7 @@
      width="1200" height="580" viewBox="0 0 1200 580"
      role="img" aria-labelledby="title desc">
   <title id="title">Inkstone · 4 Steps from Feishu Message to Local Knowledge Base</title>
-  <desc id="desc">Four-step workflow for Inkstone: send web pages, shared cards, notes, images and videos in a private Feishu group with Telegram as an optional secondary channel; receive events in real time via persistent connection and backfill readable group history after downtime; extract clean source text, save attachments, and optionally transcribe videos with keyframes; write plain Markdown to 001 to 004 folders with automatic Git commits, plus separated runtime data and manage.py init and doctor tools.</desc>
+  <desc id="desc">Four-step workflow for Inkstone: send web pages, shared cards, notes, images and video links in a private Feishu group with Telegram as an optional secondary channel; receive events in real time via persistent connection and backfill readable group history after downtime; extract clean source text, save attachments, and optionally transcribe videos with keyframes; save Markdown in the 4-layer KB (auto-ingesting into 001 to 003, with 004-archive/ reserved for archived published content) and auto-commit when Git is initialized, plus separated runtime data and manage.py init and doctor tools.</desc>
 
   <defs>
     <style>
@@ -45,7 +45,7 @@
     <!-- Bullet 2 -->
     <circle cx="25" cy="176" r="3" fill="#3370FF"/>
     <text x="38" y="181" class="sans" font-size="13.5" fill="#334155">Web links, shared cards,</text>
-    <text x="38" y="201" class="sans" font-size="13.5" fill="#334155">notes, images &amp; videos</text>
+    <text x="38" y="201" class="sans" font-size="13.5" fill="#334155">notes, images &amp; video links</text>
 
     <!-- Bullet 3 -->
     <circle cx="25" cy="234" r="3" fill="#3370FF"/>
@@ -132,13 +132,13 @@
 
     <!-- Bullet 1 -->
     <circle cx="25" cy="118" r="3" fill="#10B981"/>
-    <text x="38" y="123" class="sans" font-size="13.5" fill="#334155">Plain Markdown stored in</text>
-    <text x="38" y="143" class="sans" font-size="13.5" fill="#334155"><tspan class="mono" font-size="12.5" fill="#0F766E">001–004</tspan> vault folders</text>
+    <text x="38" y="123" class="sans" font-size="13.5" fill="#334155">Save Markdown in 4-layer KB</text>
+    <text x="38" y="143" class="sans" font-size="13.5" fill="#334155">(<tspan class="mono" font-size="12" fill="#0F766E">004-archive/</tspan> for published)</text>
 
     <!-- Bullet 2 -->
     <circle cx="25" cy="176" r="3" fill="#10B981"/>
-    <text x="38" y="181" class="sans" font-size="13.5" fill="#334155">URL deduplication with</text>
-    <text x="38" y="201" class="sans" font-size="13.5" fill="#334155">automatic Git commits</text>
+    <text x="38" y="181" class="sans" font-size="13.5" fill="#334155">URL dedup; auto-commit</text>
+    <text x="38" y="201" class="sans" font-size="13.5" fill="#334155">when Git is initialized</text>
 
     <!-- Bullet 3 -->
     <circle cx="25" cy="234" r="3" fill="#10B981"/>
