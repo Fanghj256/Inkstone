@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,9 @@ import manage
 import runtime_paths as paths
 
 
+PUBLISH = "os.rename" if os.name == "nt" else "os.link"
+
+
 class RuntimePathsTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -26,6 +30,7 @@ class RuntimePathsTest(unittest.TestCase):
         self.enterContext(patch.object(paths, "ROOT", self.root))
         self.enterContext(patch.dict(os.environ, clear=True, USERPROFILE=str(self.home),
                                      HOME=str(self.home), INKSTONE_DATA_DIR=str(self.data)))
+        self.lock = self.data / "feishu_state.json.lock"
         self.old = self.root / paths.STATE_NAME
         self.new = self.data / paths.STATE_NAME
         self.state = {"oc_work": 123, "_confirmed_user_chats": ["oc_work"],
@@ -35,6 +40,8 @@ class RuntimePathsTest(unittest.TestCase):
     def test_platform_defaults_are_lazy(self):
         os.environ["INKSTONE_DATA_DIR"] = "   "
         for platform, env, expected in (
+            ("win32", {"LOCALAPPDATA": "relative"}, "AppData/Local/Inkstone"),
+            ("linux", {"XDG_DATA_HOME": "relative"}, ".local/share/inkstone"),
             ("win32", {}, "AppData/Local/Inkstone"),
             ("win32", {"LOCALAPPDATA": " "}, "AppData/Local/Inkstone"),
             ("win32", {"LOCALAPPDATA": str(self.home / "local")}, "local/Inkstone"),
@@ -86,7 +93,7 @@ class RuntimePathsTest(unittest.TestCase):
 
     def test_cross_volume_copy_and_flush(self):
         self.old.write_bytes(self.raw)
-        replace = os.replace
+        publish_file = os.rename if os.name == "nt" else os.link
 
         def same_volume_only(src, dst):
             if Path(src).parent != Path(dst).parent:
@@ -94,14 +101,14 @@ class RuntimePathsTest(unittest.TestCase):
             self.assertTrue(sync.called)
             self.assertEqual(Path(src).read_bytes(), self.raw)
             self.assertTrue(self.old.exists())
-            replace(src, dst)
+            publish_file(src, dst)
 
-        with patch("os.replace", side_effect=same_volume_only) as publish, \
+        with patch(PUBLISH, side_effect=same_volume_only) as publish, \
                 patch("os.fsync", wraps=os.fsync) as sync, patch("builtins.print") as output:
             self.assertEqual(feishu._load_state(), self.state)
             publish.assert_called_once()
             self.assertIn("已自动将旧版飞书同步记录迁移", str(output.call_args))
-        self.assertFalse(self.old.exists())
+        self.assertEqual(self.old.read_bytes(), self.raw)
         self.assertEqual(self.new.read_bytes(), self.raw)
         self.assertEqual(feishu.summary_targets(), ["oc_work"])
 
@@ -113,16 +120,31 @@ class RuntimePathsTest(unittest.TestCase):
         self.assertEqual(self.old.read_bytes(), self.raw)
         self.assertEqual(self.new.read_bytes(), b'{"oc_work": 999}')
 
-    def test_target_created_during_copy_wins(self):
+    def test_target_created_at_publication_wins(self):
         self.old.write_bytes(self.raw)
-        with patch("os.fsync", side_effect=lambda fd: self.new.write_bytes(b'{"oc_work": 999}')):
-            self.assertEqual(feishu._load_state(), {"oc_work": 999})
-        self.assertEqual(self.old.read_bytes(), self.raw)
-        self.assertEqual(list(self.data.iterdir()), [self.new])
+        publish = os.rename if os.name == "nt" else os.link
 
-    def test_changed_source_is_retained(self):
+        def race(src, dst):
+            self.new.write_bytes(b'{"oc_work": 999}')
+            publish(src, dst)
+
+        with patch(PUBLISH, side_effect=race) as call:
+            self.assertEqual(feishu._load_state(), {"oc_work": 999})
+            call.assert_called_once()
+        self.assertEqual(self.old.read_bytes(), self.raw)
+        self.assertEqual(set(self.data.iterdir()), {self.new, self.lock})
+
+    def test_source_updated_at_cleanup_is_retained(self):
         self.old.write_bytes(self.raw)
-        with patch("os.fsync", side_effect=lambda fd: self.old.write_bytes(b'{"oc_work": 999}')):
+        unlink = Path.unlink
+
+        def race(path, **kwargs):
+            # 目标已发布，旧进程在清理临时文件时更新原件。
+            if self.new.exists():
+                self.old.write_bytes(b'{"oc_work": 999}')
+            unlink(path, **kwargs)
+
+        with patch.object(Path, "unlink", race):
             self.assertEqual(feishu._load_state(), self.state)
         self.assertEqual(self.old.read_bytes(), b'{"oc_work": 999}')
         self.assertEqual(self.new.read_bytes(), self.raw)
@@ -130,18 +152,19 @@ class RuntimePathsTest(unittest.TestCase):
     def test_same_directory_is_noop(self):
         self.old.write_bytes(self.raw)
         os.environ["INKSTONE_DATA_DIR"] = "."
-        with patch("os.replace") as replace:
+        with patch(PUBLISH) as replace:
             self.assertEqual(feishu._load_state(), self.state)
             replace.assert_not_called()
         self.assertEqual(self.old.read_bytes(), self.raw)
 
-    def test_cleanup_denied_keeps_both(self):
+    def test_cleanup_never_unlinks_source(self):
         self.old.write_bytes(self.raw)
         unlink = Path.unlink
 
         def locked(path, **kwargs):
+            # 即使删除前再读一遍，旧进程仍能在 unlink 系统调用前写入。
             if path == self.old:
-                raise PermissionError()
+                self.old.write_bytes(b'{"oc_work": 999}')
             unlink(path, **kwargs)
 
         with patch.object(Path, "unlink", locked), patch("builtins.print") as output:
@@ -152,14 +175,14 @@ class RuntimePathsTest(unittest.TestCase):
 
     def test_failed_migration_preserves_progress_for_retry(self):
         self.old.write_bytes(self.raw)
-        for operation in ("pathlib.Path.read_bytes", "os.fsync", "os.replace"):
+        for operation in ("pathlib.Path.read_bytes", "os.fsync", PUBLISH):
             with self.subTest(operation=operation), patch(operation, side_effect=PermissionError()), \
                     patch("builtins.print") as output:
                 self.assertEqual(feishu.startup_state(), {})
                 self.assertIn("保留原文件", str(output.call_args))
                 feishu._confirm_user_chat("oc_other")
             self.assertEqual(self.old.read_bytes(), self.raw)
-            self.assertEqual(list(self.data.glob("*")), [])
+            self.assertEqual(list(self.data.glob("*")), [self.lock])
         self.assertEqual(feishu._load_state(), self.state)
 
     def test_corruption_does_not_reset_checkpoint(self):
@@ -178,4 +201,60 @@ class RuntimePathsTest(unittest.TestCase):
             list(pool.map(feishu._confirm_user_chat, ["oc_a", "oc_b", "oc_c", "oc_d"]))
         self.state["_confirmed_user_chats"] = ["oc_a", "oc_b", "oc_c", "oc_d", "oc_work"]
         self.assertEqual(feishu._load_state(), self.state)
-        self.assertFalse(self.old.exists())
+        self.assertEqual(self.old.read_bytes(), self.raw)
+
+    def test_quoted_paths_and_safe_variables(self):
+        for raw in (' "%USERPROFILE%/data" ', "'$HOME/data'", f'"{self.data}"'):
+            os.environ["INKSTONE_DATA_DIR"] = raw
+            self.assertEqual(paths.data_dir(), self.data)
+        os.environ["LOG_FILE"] = '"off"'
+        self.assertIsNone(paths.log_file())
+
+    def test_secret_references_rejected_and_literal_output_redacted(self):
+        os.environ.update(TOKEN="private-token", FEISHU_APP_SECRET="private-secret")
+        for raw in ("$TOKEN/run", "%FEISHU_APP_SECRET%/run", "$" + "{TOKEN}/run"):
+            os.environ["INKSTONE_DATA_DIR"] = raw
+            with self.assertRaises(ValueError) as error:
+                paths.show_paths()
+            self.assertNotIn("private-", str(error.exception))
+        os.environ["INKSTONE_DATA_DIR"] = str(self.home / "private-token")
+        os.environ["LOG_FILE"] = str(self.home / "private-secret.log")
+        with patch("builtins.print") as output:
+            paths.show_paths()
+            self.old.write_bytes(self.raw)
+            feishu._load_state()
+        self.assertNotIn("private-", str(output.call_args_list))
+
+    def test_failed_replace_cleans_unique_temps(self):
+        feishu._save_state(self.state)
+        with patch("os.replace", side_effect=PermissionError()) as replace:
+            for _ in range(2):
+                with self.assertRaises(PermissionError):
+                    feishu._save_state({})
+        first, second = replace.call_args_list
+        self.assertNotEqual(first.args[0], second.args[0])
+        self.assertEqual(set(self.data.iterdir()), {self.lock, self.new})
+        self.assertEqual(feishu._load_state(), self.state)
+
+    def test_process_waits_for_complete_transaction(self):
+        script = """
+import feishu, runtime_paths, sys
+from pathlib import Path
+runtime_paths.ROOT = Path(sys.argv[1])
+print('ready', flush=True)
+feishu._confirm_user_chat('oc_child')
+print('done', flush=True)
+"""
+        with feishu._state_transaction():
+            child = subprocess.Popen([sys.executable, "-B", "-c", script, str(self.root)],
+                                     stdout=subprocess.PIPE, text=True)
+            self.addCleanup(child.stdout.close)
+            self.addCleanup(child.wait, 10)
+            self.addCleanup(child.kill)
+            self.assertEqual(child.stdout.readline().strip(), "ready")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                child.wait(timeout=0.3)
+            feishu._confirm_user_chat("oc_parent")
+        self.assertEqual(child.wait(timeout=15), 0)
+        self.assertEqual(child.stdout.readline().strip(), "done")
+        self.assertEqual(feishu._load_state()[feishu._CONFIRMED], ["oc_child", "oc_parent"])

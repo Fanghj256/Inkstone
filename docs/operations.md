@@ -40,9 +40,9 @@ python -m pip install -r requirements.txt
 
 启动时或运行 `uv run manage.py check` 可查看数据目录和日志路径。Windows 默认用 `%LOCALAPPDATA%\Inkstone`，找不到时用 `~/AppData/Local/Inkstone`。macOS 用 `~/Library/Application Support/Inkstone`，Linux 用 `$XDG_DATA_HOME/inkstone`，未设置时用 `~/.local/share/inkstone`。
 
-可在 `.env` 或系统环境变量里设置 `INKSTONE_DATA_DIR`。系统环境变量优先，留空用默认值。支持主目录缩写和环境变量，相对路径从程序目录算起。不同机器人请分开设置目录。
+可在 `.env` 或系统环境变量里设置 `INKSTONE_DATA_DIR`。系统环境变量优先，留空用默认值。支持 `~` 和路径变量（`HOME`、`USERPROFILE`、`LOCALAPPDATA`、`APPDATA`、`XDG_DATA_HOME`、`TEMP`、`TMP`），引用的变量必须是绝对路径。默认目录会忽略相对的 `LOCALAPPDATA` 和 `XDG_DATA_HOME` 值，相对路径从程序目录算起。不同机器人请分开设置目录。
 
-升级前先停掉旧程序。首次启用飞书时，如果新目录没有 `feishu_state.json`，程序会自动迁移代码目录里的旧记录。已有新记录时以它为准。若旧文件还在，确认新记录无误后再自行删除。迁移失败时请检查权限，文件损坏时请先从备份恢复。历史日志留在原处。以后更换数据目录时，请停机并把当前同步记录复制到新目录后再启动。
+升级前先停掉旧程序。首次启用飞书时，如果新目录没有 `feishu_state.json`，程序会自动复制代码目录里的旧记录并保留原件。已有新记录时以它为准。确认新记录无误后可自行删除旧文件。数据目录里的 `feishu_state.json.lock` 用于协调多个进程，请保留。迁移失败时请检查权限，文件损坏时请先从备份恢复。历史日志留在原处。以后更换数据目录时，请停机并把当前同步记录复制到新目录后再启动。
 
 ### 在公司和家里切换
 

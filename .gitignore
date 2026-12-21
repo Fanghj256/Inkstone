@@ -15,4 +15,5 @@ docs/*.browser-check.json
 docs/*.json
 feishu_state.json
 feishu_state.json.tmp
+feishu_state.json.lock
 .sagignore

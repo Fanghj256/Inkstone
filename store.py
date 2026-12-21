@@ -58,9 +58,16 @@ def atomic_write_text(path, content):
     """先写 .tmp 再 replace；Windows 下跨盘/占用也不会留下半截文件。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, path)
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         suffix=".tmp", delete=False) as handle:
+            pending = Path(handle.name)
+            handle.write(content)
+        os.replace(pending, path)
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
     return path
 
 

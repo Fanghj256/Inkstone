@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -451,7 +452,33 @@ def _message_text(kind, raw):
 # --------------------------------------------------------------------------
 
 _state_lock = threading.RLock()
+_transaction = threading.local()
 _CONFIRMED = "_confirmed_user_chats"
+
+
+@contextmanager
+def _state_transaction():
+    """从读到写持有同一把锁。锁文件不随 JSON 替换，也不能在解锁时删除。"""
+    with _state_lock:
+        if hasattr(_transaction, "path"):
+            yield
+            return
+        path = runtime_paths.data_dir() / runtime_paths.STATE_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.with_suffix(".json.lock").open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            # 关闭句柄释放系统锁。嵌套的读取和保存共用外层事务的路径。
+            _transaction.path = path
+            try:
+                yield
+            finally:
+                del _transaction.path
 
 
 def _read_state(path):
@@ -472,9 +499,13 @@ def _migrate_state(old, target, raw):
             f.write(raw)
             f.flush()
             os.fsync(f.fileno())
-        if _present(target):
+        try:
+            if os.name == "nt":
+                os.rename(pending, target)
+            else:
+                os.link(pending, target)
+        except FileExistsError:
             return
-        os.replace(pending, target)
         if os.name == "posix":
             fd = os.open(target.parent, os.O_RDONLY)
             try:
@@ -483,14 +514,9 @@ def _migrate_state(old, target, raw):
                 os.close(fd)
     finally:
         pending.unlink(missing_ok=True)
-    print(f"[feishu] 已自动将旧版飞书同步记录迁移到新的数据目录：{target.parent}", flush=True)
-    try:
-        if old.read_bytes() != raw:
-            print(f"[feishu] 迁移时旧记录发生了变化，已保留两份。请确认旧程序已停止并检查 {old}", flush=True)
-            return
-        old.unlink()
-    except OSError:
-        print(f"[feishu] 旧文件可能被占用，已使用新记录。确认后可手动删除 {old}", flush=True)
+    # 旧版程序不遵守新锁，任何一次比对之后它都可能更新原件。
+    print(f"[feishu] 已自动将旧版飞书同步记录迁移到新的数据目录：{runtime_paths.display(target.parent)}。"
+          "已保留程序目录中的旧文件，确认旧程序已停止、同步进度无误后可手动删除。", flush=True)
 
 
 def _present(path):
@@ -503,7 +529,7 @@ def _present(path):
 
 
 def _state_path():
-    target = runtime_paths.data_dir() / runtime_paths.STATE_NAME
+    target = _transaction.path
     old = runtime_paths.ROOT / runtime_paths.STATE_NAME
     if old == target or _present(target):
         return target
@@ -512,19 +538,20 @@ def _state_path():
             raw, _ = _read_state(old)
             _migrate_state(old, target, raw)
     except (OSError, ValueError, RecursionError) as exc:
-        raise OSError(f"旧版飞书同步记录迁移失败，已保留原文件。请检查文件内容和读写权限：{old}") from exc
+        raise OSError("旧版飞书同步记录迁移失败，已保留原文件。"
+                      f"请检查文件内容和读写权限：{runtime_paths.display(old)}") from exc
     return target
 
 
 def _load_state():
-    with _state_lock:
+    with _state_transaction():
         path = _state_path()
         try:
             return _read_state(path)[1]
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, RecursionError) as exc:
-            raise OSError(f"无法读取飞书同步记录，请检查文件内容和权限：{path}") from exc
+            raise OSError(f"无法读取飞书同步记录，请检查文件内容和权限：{runtime_paths.display(path)}") from exc
 
 
 def startup_state():
@@ -545,7 +572,7 @@ def _confirm_user_chat(chat_id):
     if not _valid_chat_id(chat_id):
         return
     try:
-        with _state_lock:
+        with _state_transaction():
             state = _load_state()
             confirmed = _confirmed_chats(state)
             if chat_id not in confirmed:
@@ -577,7 +604,7 @@ def summary_targets(startup_state=None):
 
 
 def _save_state(state):
-    with _state_lock:
+    with _state_transaction():
         atomic_write_text(_state_path(), json.dumps(state, ensure_ascii=False, indent=2))
 
 
@@ -653,7 +680,7 @@ def _bind_route(chat_id, mid, ms, *, live):
     """轮询只能使用已走到的指令。实时优先使用尚未轮询到的新指令。"""
     import channels
 
-    with _state_lock:
+    with _state_transaction():
         state = _load_state()
         history = state.get("_backfill_pending", {}).get(chat_id)
         current = state.get("_live_pending", {}).get(chat_id)
@@ -709,7 +736,7 @@ class _LiveChannel(FeishuChannel):
     def set_pending(self, folder):
         import channels
 
-        with _state_lock:
+        with _state_transaction():
             state = _load_state()
             history = state.get("_backfill_pending", {}).get(self.chat_id)
             if history and not history.get("bound_msg_id"):
@@ -726,7 +753,7 @@ class _LiveChannel(FeishuChannel):
         return folder
 
     def complete(self):
-        with _state_lock:
+        with _state_transaction():
             state = _load_state()
             changed = self.bound and _consume_bound(state, self.chat_id, self.mid)
             seconds = state.get(self.chat_id)
@@ -891,7 +918,7 @@ def _prune_reservations(state, chat_id, end_ms):
 
 def _checkpoint(chat_id, ms, ids=(), channel=None):
     # 顶层秒游标兼容旧文件，额外保存毫秒余数、边界消息和待续命令。
-    with _state_lock:
+    with _state_transaction():
         state = _load_state()
         current = state.get(chat_id)
         previous_ms = (current * 1000 + state.get("_backfill_ms", {}).get(chat_id, 0)

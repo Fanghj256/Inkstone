@@ -96,7 +96,7 @@ uv run inbox.py
 
 现在发一篇公开网页试试。要复现前面的 GitHub 示例，还需安装 [GitHub CLI](https://cli.github.com/) 并运行 `gh auth login`。
 
-启动时会显示运行数据目录。Windows 默认在 `%LOCALAPPDATA%\Inkstone` 保存 `inbox.log` 和 `feishu_state.json`。可在 `.env` 或系统环境变量中设置 `INKSTONE_DATA_DIR` 更换目录。首次启用飞书时，若新目录没有同步记录，程序会自动迁移代码目录里的旧记录。其他系统路径和升级注意事项见[运行手册](docs/operations.md#运行文件)。
+启动时会显示运行数据目录。Windows 默认在 `%LOCALAPPDATA%\Inkstone` 保存 `inbox.log` 和 `feishu_state.json`。可在 `.env` 或系统环境变量中设置 `INKSTONE_DATA_DIR` 更换目录。首次启用飞书时，若新目录没有同步记录，程序会自动复制代码目录里的旧记录并保留原件。其他系统路径和升级注意事项见[运行手册](docs/operations.md#运行文件)。
 
 ## 一条链接怎么入库
 

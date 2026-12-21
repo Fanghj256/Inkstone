@@ -41,9 +41,9 @@ Live events support text, links, files and images. Send video links for processi
 
 Startup and `uv run manage.py check` show the data directory and active log path. Windows uses `%LOCALAPPDATA%\Inkstone` (fallback `~/AppData/Local/Inkstone`), macOS uses `~/Library/Application Support/Inkstone`, and Linux uses `$XDG_DATA_HOME/inkstone` or `~/.local/share/inkstone`.
 
-Set `INKSTONE_DATA_DIR` in `.env` or the process environment. The environment takes precedence. Blank selects the platform default. Home shortcuts and environment variables expand, and relative paths start at the checkout. Give independent bots separate directories.
+Set `INKSTONE_DATA_DIR` in `.env` or the process environment. The environment takes precedence. Blank selects the platform default. Relative paths start at the checkout. Home shortcuts and absolute path variables (HOME, USERPROFILE, LOCALAPPDATA, APPDATA, XDG_DATA_HOME, TEMP, TMP) are supported. Defaults ignore relative LOCALAPPDATA and XDG_DATA_HOME values. Give independent bots separate directories.
 
-Stop the old bot before upgrading. On first use, Feishu moves `feishu_state.json` from the checkout if the destination file is missing. An existing destination wins. If the old copy remains, verify the new one before deleting it. If migration fails, check permissions and restore a valid backup before retrying. Old logs stay in place. To change directories later, stop the bot and copy the current checkpoint yourself before restarting.
+Stop the old bot before upgrading. On first use, Feishu copies `feishu_state.json` from the checkout if the destination file is missing. An existing destination wins. The original is retained. Verify the new copy before removing the original. Keep `feishu_state.json.lock` in the data directory for cross-process coordination. If migration fails, check permissions and restore a valid backup before retrying. Old logs stay in place. To change directories later, stop the bot and copy the current checkpoint yourself before restarting.
 
 ### Moving between office and home networks
 
