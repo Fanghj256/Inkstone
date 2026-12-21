@@ -35,7 +35,15 @@ Live events support text, links, files and images. Send video links for processi
 
 - Run `uv run inbox.py` in a terminal or double-click [start-inbox.bat](../start-inbox.bat). Keep one instance running.
 - For automatic startup at Windows sign-in, place a shortcut to [start-inbox.vbs](../start-inbox.vbs) in `shell:startup`. It prefers `.venv`. Keep script comments in ASCII because older script hosts may read them as ANSI. Set up your own launcher on Linux or macOS.
-- The default log is `inbox.log` in the checkout. Redact message fragments, file paths and URLs before sharing it.
+- The default log is `inbox.log` in the data directory. Redact message fragments, file paths and URLs before sharing it.
+
+### Runtime files
+
+Startup and `uv run manage.py check` show the data directory and active log path. Windows uses `%LOCALAPPDATA%\Inkstone` (fallback `~/AppData/Local/Inkstone`), macOS uses `~/Library/Application Support/Inkstone`, and Linux uses `$XDG_DATA_HOME/inkstone` or `~/.local/share/inkstone`.
+
+Set `INKSTONE_DATA_DIR` in `.env` or the process environment. The environment takes precedence. Blank selects the platform default. Home shortcuts and environment variables expand, and relative paths start at the checkout. Give independent bots separate directories.
+
+Stop the old bot before upgrading. On first use, Feishu moves `feishu_state.json` from the checkout if the destination file is missing. An existing destination wins. If the old copy remains, verify the new one before deleting it. If migration fails, check permissions and restore a valid backup before retrying. Old logs stay in place. To change directories later, stop the bot and copy the current checkpoint yourself before restarting.
 
 ### Moving between office and home networks
 
@@ -62,7 +70,7 @@ If chat works but a fetch times out, check connectivity to the source separately
 Stopping the process has the same effect as shutting down the machine. Catch-up begins when Inkstone runs again.
 
 - **Telegram** can retrieve pending updates for up to 24 hours. The bot can’t read chat history. Check older links against local files, then resend any you missed.
-- **Feishu** polls group history alongside its live connection. It keeps a checkpoint per group in `feishu_state.json` in the checkout. Each new chat starts at the current time. Recovery includes notes, /note messages, images, files and links in text, rich text and cards, subject to history access. Temporary network failures, attachment timeouts and storage exceptions pause that chat for automatic retry on the next poll. Other chats continue. Invalid, deleted, expired or inaccessible attachments are logged and skipped so later messages can proceed. Once a failed web fetch is recorded in failed/, polling moves on. Live delivery and recovery share pending folders. A standalone `/note` binds to the first eligible text or attachment to claim it before processing. Temporary failures retain that reservation for the same message ID. Concurrent claims can differ from send order. A superseded folder applies only to earlier history. The bot keeps completed live message IDs until the checkpoint catches up, so recovery skips those writes after a restart. Standalone historical `/video` commands are skipped silently.
+- **Feishu** polls group history alongside its live connection. It keeps a checkpoint per group in `feishu_state.json` in the data directory. Each new chat starts at the current time. Recovery includes notes, /note messages, images, files and links in text, rich text and cards, subject to history access. Temporary network failures, attachment timeouts and storage exceptions pause that chat for automatic retry on the next poll. Other chats continue. Invalid, deleted, expired or inaccessible attachments are logged and skipped so later messages can proceed. Once a failed web fetch is recorded in failed/, polling moves on. Live delivery and recovery share pending folders. A standalone `/note` binds to the first eligible text or attachment to claim it before processing. Temporary failures retain that reservation for the same message ID. Concurrent claims can differ from send order. A superseded folder applies only to earlier history. The bot keeps completed live message IDs until the checkpoint catches up, so recovery skips those writes after a restart. Standalone historical `/video` commands are skipped silently.
 - **Interrupted jobs** may disappear from the in-memory video queue. Check files and the JSON records in `002-references/failed/`. A hard shutdown may leave no error record.
 
 With Telegram configured, startup attempts to send a failure count and up to ten URLs with errors. Retries are manual.
@@ -140,7 +148,8 @@ Copy [`.env.example`](../.env.example), uncomment the lines you need and restart
 | `VIDEO_HTML` | whether to generate self-contained `note.html`, default 1. Set 0 to disable |
 | `VIDEO_HTML_MAX_WIDTH` | maximum width of embedded preview in HTML, default 900 |
 | `VIDEO_HTML_QUALITY` | quality of embedded preview in HTML, default 68 |
-| `LOG_FILE` | log path, defaults to `inbox.log`, use `off` to disable file logging |
+| `INKSTONE_DATA_DIR` | Optional data directory for logs and Feishu checkpoints |
+| `LOG_FILE` | log path, defaults to `<data_dir>/inbox.log`, use `off` to disable file logging |
 | `INKSTONE_LOG_MAX_BYTES` | log rotation threshold, default `5242880` bytes |
 | `INKSTONE_LOG_BACKUPS` | rotated logs to keep, default `3` |
 | `VIDEO_MAX_SCENE_FRAMES` | scene frame cap, default `400` |

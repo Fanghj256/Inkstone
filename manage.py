@@ -18,6 +18,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import runtime_paths
 import store
 import tg
 
@@ -205,6 +206,7 @@ def cmd_rebuild_html(args):
 
 
 def cmd_check(args):
+    runtime_paths.show_paths()
     kb = kb_root(args.kb)
     problems = 0
 

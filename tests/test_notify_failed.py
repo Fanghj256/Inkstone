@@ -21,7 +21,8 @@ class FailedSummaryTest(unittest.TestCase):
         self.state = self.kb / "feishu_state.json"
         self.enterContext(patch.dict(os.environ, clear=True, FEISHU_APP_ID="id",
                                      FEISHU_APP_SECRET="secret"))
-        self.enterContext(patch.object(feishu, "STATE_FILE", self.state))
+        self.enterContext(patch.object(feishu.runtime_paths, "ROOT", self.kb / "src"))
+        self.enterContext(patch.dict(os.environ, INKSTONE_DATA_DIR=str(self.kb)))
         self.enterContext(patch.dict(feishu._seen, clear=True))
         self.enterContext(patch.dict(feishu._inflight, clear=True))
         self.send = self.enterContext(patch.object(feishu, "send_text"))

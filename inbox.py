@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 import channels
 import logutil
+import runtime_paths
 import store
 import tg
 
@@ -472,10 +473,9 @@ def _telegram_supervisor(kb):
 
 def _setup_bot_logging():
     """仅在常驻 bot 模式启用轮转文件日志；可通过环境变量调整或关闭。"""
-    raw_path = os.environ.get("LOG_FILE", "").strip()
-    if raw_path.lower() in {"0", "off", "false", "none"}:
+    log_path = runtime_paths.log_file()
+    if log_path is None:
         return None
-    log_path = Path(raw_path) if raw_path else Path(__file__).resolve().parent / "inbox.log"
     try:
         max_bytes = int(os.environ.get("INKSTONE_LOG_MAX_BYTES", str(logutil.DEFAULT_MAX_BYTES)))
     except ValueError:
@@ -495,6 +495,7 @@ def run_bot():
     """守护外壳：进程内任何异常都不退出，30 秒后重来。开机自启靠它兜底。"""
     log_handle = _setup_bot_logging()
     try:
+        runtime_paths.show_paths()
         _run_bot()
     finally:
         if log_handle is not None:
@@ -512,7 +513,7 @@ def _run_bot():
         try:
             import feishu
             # 提醒只参考启动前已经确认的互动会话。
-            startup_state = feishu._load_state() or {}
+            startup_state = feishu.startup_state()
             threading.Thread(
                 target=feishu.start, args=(kb,), daemon=True, name="feishu",
             ).start()

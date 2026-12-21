@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -15,6 +16,7 @@ from types import SimpleNamespace
 
 import requests
 
+import runtime_paths
 from store import atomic_write_text
 
 BASE = "https://open.feishu.cn/open-apis"
@@ -448,16 +450,89 @@ def _message_text(kind, raw):
 # 关机补收：飞书群消息可以按时间段拉回来，Telegram 做不到
 # --------------------------------------------------------------------------
 
-STATE_FILE = Path(__file__).resolve().parent / "feishu_state.json"
-_state_lock = threading.Lock()
+_state_lock = threading.RLock()
 _CONFIRMED = "_confirmed_user_chats"
 
 
-def _load_state():
+def _read_state(path):
+    raw = path.read_bytes()
+    state = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(state, dict):
+        raise ValueError("同步记录格式错误")
+    return raw, state
+
+
+def _migrate_state(old, target, raw):
+    # 临时文件始终与目标同盘。发布前不动旧记录，断电后也能从旧记录重试。
+    target.parent.mkdir(parents=True, exist_ok=True)
+    f = tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False)
+    pending = Path(f.name)
     try:
-        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        return state if isinstance(state, dict) else {}
-    except Exception:  # noqa: BLE001
+        with f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        if _present(target):
+            return
+        os.replace(pending, target)
+        if os.name == "posix":
+            fd = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    finally:
+        pending.unlink(missing_ok=True)
+    print(f"[feishu] 已自动将旧版飞书同步记录迁移到新的数据目录：{target.parent}", flush=True)
+    try:
+        if old.read_bytes() != raw:
+            print(f"[feishu] 迁移时旧记录发生了变化，已保留两份。请确认旧程序已停止并检查 {old}", flush=True)
+            return
+        old.unlink()
+    except OSError:
+        print(f"[feishu] 旧文件可能被占用，已使用新记录。确认后可手动删除 {old}", flush=True)
+
+
+def _present(path):
+    # 只有明确不存在才允许初始化，不能把权限错误误判为首次启动。
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _state_path():
+    target = runtime_paths.data_dir() / runtime_paths.STATE_NAME
+    old = runtime_paths.ROOT / runtime_paths.STATE_NAME
+    if old == target or _present(target):
+        return target
+    try:
+        if _present(old):
+            raw, _ = _read_state(old)
+            _migrate_state(old, target, raw)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise OSError(f"旧版飞书同步记录迁移失败，已保留原文件。请检查文件内容和读写权限：{old}") from exc
+    return target
+
+
+def _load_state():
+    with _state_lock:
+        path = _state_path()
+        try:
+            return _read_state(path)[1]
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError) as exc:
+            raise OSError(f"无法读取飞书同步记录，请检查文件内容和权限：{path}") from exc
+
+
+def startup_state():
+    # 启动提醒可跳过。读写进度时仍需重试，不能拿空记录覆盖无法读取的文件。
+    try:
+        return _load_state()
+    except OSError as exc:
+        print(f"[feishu] {exc}。暂时跳过失败提醒，下次补收会重试。", flush=True)
         return {}
 
 
@@ -488,7 +563,11 @@ def summary_targets(startup_state=None):
         return sorted(allowed)
 
     # 顶层 chat_id 对应的时间只代表补收进度，即使从未互动也会有游标。
-    state = _load_state() if startup_state is None else startup_state
+    try:
+        state = _load_state() if startup_state is None else startup_state
+    except OSError as exc:
+        print(f"[feishu] {exc}，跳过失败提醒。", flush=True)
+        return []
     confirmed = _confirmed_chats(state)
     if len(confirmed) == 1:
         return list(confirmed)
@@ -498,7 +577,8 @@ def summary_targets(startup_state=None):
 
 
 def _save_state(state):
-    atomic_write_text(STATE_FILE, json.dumps(state, ensure_ascii=False, indent=2))
+    with _state_lock:
+        atomic_write_text(_state_path(), json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def _list_chats():

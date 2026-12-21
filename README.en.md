@@ -102,6 +102,8 @@ Stop with `Ctrl+C`, set `CHAT_ID` and run the command again.
 
 Try sharing a public article. To reproduce the GitHub example, install [GitHub CLI](https://cli.github.com/) and run `gh auth login` first.
 
+The bot prints its data directory at startup. On Windows, look in `%LOCALAPPDATA%\Inkstone` for `inbox.log` and `feishu_state.json`. Set `INKSTONE_DATA_DIR` in `.env` or your environment to change it. On first use, Feishu moves the old checkpoint from the checkout only if the destination file is missing. See the [operations guide](docs/operations.en.md#runtime-files) for other platforms and upgrade notes.
+
 ## How a link reaches disk
 
 ```mermaid

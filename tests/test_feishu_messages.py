@@ -2,6 +2,7 @@
 
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,9 @@ def message(kind, data):
 class FeishuMessageTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, FEISHU_CHAT_IDS=""))
-        self.kb = Path(".")
+        self.kb = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(feishu.runtime_paths, "ROOT", self.kb / "src"))
+        self.enterContext(patch.dict(os.environ, INKSTONE_DATA_DIR=str(self.kb)))
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.enterContext(patch.dict(feishu._seen, clear=True))
         self.enterContext(patch.dict(feishu._inflight, clear=True))

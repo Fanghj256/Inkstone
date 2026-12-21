@@ -28,6 +28,8 @@ class FeishuWhitelistTest(unittest.TestCase):
         self.enterContext(patch.object(channels, "_pending", {}))
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.kb = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(feishu.runtime_paths, "ROOT", self.kb / "src"))
+        self.enterContext(patch.dict(os.environ, INKSTONE_DATA_DIR=str(self.kb)))
 
     def test_parse_and_reread_environment(self):
         self.assertEqual(feishu._allowed_chat_ids(), set())
