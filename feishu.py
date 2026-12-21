@@ -599,18 +599,21 @@ def _consume_bound(state, chat_id, mid):
     import channels
 
     saved = state.get("_route_reservations", {}).get(chat_id, {})
-    if saved.pop(mid, None):
+    route = saved.pop(mid, None)
+    if route:
         _set_route(state, "_route_reservations", chat_id, saved)
-        return True
-    for slot in ("_live_pending", "_backfill_pending"):
-        route = state.get(slot, {}).get(chat_id)
-        if route and route.get("bound_msg_id") == mid:
-            _set_route(state, slot, chat_id, None)
-            source = route.get("command_id") or route.get("source_id")
-            if source:
-                channels.clear_pending(FeishuChannel(), chat_id, source_id=source)
-            return True
-    return False
+    else:
+        for slot in ("_live_pending", "_backfill_pending"):
+            route = state.get(slot, {}).get(chat_id)
+            if route and route.get("bound_msg_id") == mid:
+                _set_route(state, slot, chat_id, None)
+                break
+        else:
+            return False
+    source = route.get("command_id") or route.get("source_id")
+    if source:
+        channels.clear_pending(FeishuChannel(), chat_id, source_id=source)
+    return True
 
 
 class _LiveChannel(FeishuChannel):
@@ -793,15 +796,17 @@ def _advance_live_records(state, chat_id, ms, previous_ms, ids):
 
 def _prune_reservations(state, chat_id, end_ms):
     # 只有完整扫描过 [since, end) 才能判断消息已不可见。正在下载的消息仍保留。
-    saved = state.get("_route_reservations", {}).get(chat_id, {})
+    candidates = list(state.get("_route_reservations", {}).get(chat_id, {}).items())
+    for slot in ("_live_pending", "_backfill_pending"):
+        route = state.get(slot, {}).get(chat_id)
+        if route and route.get("bound_msg_id"):
+            candidates.append((route["bound_msg_id"], route))
     with _seen_lock:
-        for mid, route in list(saved.items()):
+        for mid, route in candidates:
             # 旧状态缺少绑定时间。绑定必定发生在待续期限内，保守地等到期限过去。
             bound_ms = route.get("create_time_ms", route.get("until", end_ms))
             if bound_ms < end_ms and mid not in _inflight:
-                del saved[mid]
-    if not saved:
-        _set_route(state, "_route_reservations", chat_id, None)
+                _consume_bound(state, chat_id, mid)
 
 
 def _checkpoint(chat_id, ms, ids=(), channel=None):

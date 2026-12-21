@@ -540,3 +540,55 @@ class BackfillTest(unittest.TestCase):
         self.assertIn("_route_reservations", self.recover([]))
         self.now.return_value = 22
         self.assertEqual(self.recover([]), {"oc_a": 22})
+
+    def test_missing_pic_after_note_handoff_and_consumed_new_command(self):
+        prefix = msg("prefix", 12001, text="/note")
+        self.live(prefix)
+        self.now.return_value = 13
+        self.assertEqual(self.recover([prefix])["_backfill_pending"]["oc_a"]["command_id"], "prefix")
+        self.download.side_effect = [requests.Timeout(), b"later"]
+        self.live(msg("pic", 13000, "image", image_key="one"))
+        new = msg("new", 13500, text="/idea")
+        later = msg("later", 14000, "image", image_key="two")
+        self.live(new)
+        self.live(later)
+        self.assertEqual((self.kb / "001-inbox/later.jpg").read_bytes(), b"later")
+        self.assertEqual(feishu._load_state()["_backfill_pending"]["oc_a"]["bound_msg_id"], "pic")
+        self.now.return_value = 20
+        state = self.recover([new, later])
+        self.assertEqual(state["oc_a"], 20)
+        for key in ("_backfill_pending", "_live_pending", "_route_reservations"):
+            self.assertNotIn(key, state)
+        self.assertFalse(channels._pending)
+
+    def test_missing_live_binding_waits_for_window_and_owner_then_clears_cache(self):
+        self.live(msg("prefix", 12001, text="/note"))
+        self.download.side_effect = requests.Timeout()
+        self.live(msg("pic", 13000, "image", image_key="one"))
+        self.now.return_value = 13
+        self.assertIn("_live_pending", self.recover([]))
+        owner = object()
+        self.assertTrue(feishu._claim_message("pic", owner))
+        try:
+            self.now.return_value = 14
+            self.assertIn("_live_pending", self.recover([]))
+            self.assertTrue(channels._pending)
+        finally:
+            feishu._finish_message("pic", owner, False)
+        self.now.return_value = 15
+        self.assertNotIn("_live_pending", self.recover([]))
+        self.assertFalse(channels._pending)
+
+    def test_pruning_old_history_binding_preserves_new_live_cache(self):
+        prefix = msg("prefix", 12001, text="/note")
+        self.live(prefix)
+        self.now.return_value = 13
+        self.recover([prefix])
+        self.download.side_effect = requests.Timeout()
+        self.live(msg("pic", 13000, "image", image_key="one"))
+        self.live(msg("new", 14500, text="/idea"))
+        self.now.return_value = 14.8
+        state = self.recover([])
+        self.assertNotIn("_backfill_pending", state)
+        self.assertEqual(state["_live_pending"]["oc_a"]["command_id"], "new")
+        self.assertEqual(channels.take_pending(feishu.FeishuChannel(), "oc_a"), "001-inbox")
