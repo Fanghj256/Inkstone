@@ -281,6 +281,9 @@ def main():
     parser = argparse.ArgumentParser(description="知识库维护命令")
     parser.add_argument("--kb", help="知识库根目录（默认读 .env 的 KB_ROOT）")
     sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="按提示配置 .env")
+    doctor = sub.add_parser("doctor", help="只读检查配置、飞书权限和本机运行状态")
+    doctor.add_argument("--offline", action="store_true", help="跳过飞书联网检查")
 
     p = sub.add_parser("drop", help="删除一篇 raw 原文并记录")
     p.add_argument("target", help="知识库内路径，或抓取时的 URL")
@@ -299,6 +302,12 @@ def main():
     p.set_defaults(func=cmd_install_hooks)
 
     args = parser.parse_args()
+    if args.cmd == "init":
+        from setup_cli import initialize
+        raise SystemExit(initialize())
+    if args.cmd == "doctor":
+        from doctor import diagnose
+        raise SystemExit(diagnose(args.offline))
     tg.load_env()
     raise SystemExit(args.func(args) or 0)
 

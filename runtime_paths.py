@@ -14,13 +14,13 @@ _PATH_VARS = {"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME",
 _VARIABLE = re.compile(r"\$\{(\w+)\}|\$(\w+)|%(\w+)%")
 
 
-def parse_setting(name, value):
+def parse_setting(name, value, *, path=False):
     """路径只接受一层配对引号。解析后的值再次读取时保持不变。"""
     value = value.strip()
     quotes = ("'", '"')
     if len(value) >= 2 and value.startswith(quotes) and value[0] == value[-1]:
         value = value[1:-1]
-    if name.upper() in _PATH_VARS | {"INKSTONE_DATA_DIR", "LOG_FILE"}:
+    if path or name.upper() in _PATH_VARS | {"INKSTONE_DATA_DIR", "LOG_FILE"}:
         value = value.strip()
         if value.startswith(quotes) or value.endswith(quotes):
             raise ValueError(f"{name} 的路径只能用一对匹配的外引号。")
@@ -56,10 +56,11 @@ _SENSITIVE = re.compile(
 )
 
 
-def display(value):
+def display(value, extra_secrets=()):
     """路径和系统错误都可能含有凭据，错误中的文件名还可能经过 repr 转义。"""
     text = str(value)
     secrets = {parse_setting(key, val).strip() for key, val in os.environ.items() if _SENSITIVE.search(key)}
+    secrets.update(extra_secrets)
     for secret in sorted(filter(None, secrets), key=len, reverse=True):
         text = text.replace(repr(secret)[1:-1], "***").replace(secret, "***")
     return text

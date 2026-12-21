@@ -48,6 +48,21 @@ add: [GitHub] uiverse-io/galaxy
 下面用 Windows PowerShell、Python 3.11+、Git 和 [uv](https://docs.astral.sh/uv/)。
 先确认 Git 已配置提交人姓名和邮箱。也可以[用 pip 安装](docs/operations.md#用-pip-安装)。
 
+### 已有飞书应用？用向导快速配置
+
+下载代码并进入 Inkstone 目录后，运行下面两条命令。还没有应用可以先看[飞书配置](docs/operations.md#飞书配置)。
+
+```powershell
+uv run python manage.py init
+uv run python manage.py doctor
+```
+
+新用户按回车默认只用飞书。输入一个新文件夹并同意创建，向导会复制模板、初始化 Git。已有知识库直接填原路径，已有配置按回车保留。
+暂时不联网可用 `uv run python manage.py doctor --offline`。体检不会发消息，看到「需处理」就按提示修复。
+先运行 `uv run inbox.py`，再保存飞书长连接事件并点「创建版本 → 发布」。在专属群发 `/chatid`，把群 ID 填入 `FEISHU_CHAT_IDS` 后重启。
+
+下面是手动配置流程，适合先试本地记事。已用向导配置好就跳过复制模板和覆盖 `.env` 的步骤。
+
 ### 1. 安装并建库
 
 程序和资料放在两个仓库。把示例里的 `D:\my-kb` 换成一个**还不存在**的目录。

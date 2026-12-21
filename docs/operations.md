@@ -19,13 +19,19 @@ python -m pip install -r requirements.txt
 回到[快速开始](../README.md#快速开始)复制模板并配置 `.env`。在激活的环境中把 `uv run` 换成 `python`，例如 `python inbox.py`。
 如使用 uv 视频环境，启动或维护时保留 `uv run --extra video`。
 
+## 初始化与排错
+
+- 在代码目录运行 `uv run python manage.py init`。新配置默认选 1（纯飞书），2 同时开两个渠道，3 只用 Telegram。新建知识库会复制模板并初始化 Git，已有文件夹不变。密钥输入时不显示，回车保留已有值，要清空某项请手动编辑 `.env`。还不知道 Telegram 的 `CHAT_ID` 时，先按 README 的手动步骤获取。
+- 运行 `uv run python manage.py doctor` 检查配置、目录权限、同步记录、日志末尾、视频依赖和 Windows 进程与启动文件夹。它只读本机文件，不迁移记录、不发消息。飞书启用且凭据齐全时，还会换取临时凭据、列群并试读一个群的一条历史，优先选择白名单内的群。
+- 运行 `uv run python manage.py doctor --offline` 跳过飞书请求。网络异常或探测不到进程会显示「提醒」，请稍后复查。只有「需处理」会令退出码为 1，其余为 0。要检查知识库内容和链接，仍用 `uv run manage.py check`。
+
 ## 飞书配置
 
 1. 用有权管理应用的账号进入[飞书开放平台](https://open.feishu.cn)，选择所在组织，创建企业自建应用并启用机器人。
-2. 按[配置样例](../.env.example)申请 `im:message`、`im:message:send_as_bot`、`im:chat:readonly`。确认应用能读取目标群消息。文件和图片还要有相应资源权限。
+2. 列群需要 `im:chat:readonly`，读群历史请检查 `im:message` 和 `im:message.group_msg`，发回执需要 `im:message:send_as_bot`。文件和图片还要有相应资源权限。
 3. 在本地 `.env` 填好 `KB_ROOT`、`FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，运行 `uv run inbox.py` 建立连接。
-4. 在事件订阅中选择长连接，添加 `im.message.receive_v1`。创建版本、提交发布，按组织要求完成审批。
-5. 把机器人加入专用群，重启程序，在群里发一条纯文本链接。长连接不需要公网 IP 或域名。
+4. 保持本地程序运行，再保存长连接事件 `im.message.receive_v1`。点「创建版本 → 发布」，按组织要求完成审批。每次改权限后都要重新发布。
+5. 把机器人加入专用群，发 `/chatid`，把返回的群 ID 填入 `FEISHU_CHAT_IDS`，重启程序再发一条纯文本链接。长连接不需要公网 IP 或域名。
 
 [飞书适配器](../feishu.py)会遍历机器人可见的群，`CHAT_ID` 只限制 Telegram。只让机器人进入你愿意归档的群。
 在线支持文字、链接、文件和图片。要处理视频，请发链接。两种通道都会把转录文件发回原会话。
@@ -122,6 +128,7 @@ git -C D:\my-kb push -u origin main
 | `PROXY` | 代理地址，Telegram 和抓取共用，留空自动探测本机端口 |
 | `TELEGRAM_ENABLED` | 是否启用 Telegram 通道，默认 `1`。设 `0` 关闭 |
 | `FEISHU_ENABLED` | 是否启用飞书通道，默认 `1`。设 `0` 关闭 |
+| `FEISHU_CHAT_IDS` | 飞书白名单，多个群 ID 用逗号隔开，留空不限制群 |
 | `CHAT_ID` | 允许收件和接收通知的 Telegram 会话 ID。留空时只在日志显示 ID，不入库 |
 | `FEISHU_APP_ID` | 飞书自建应用 App ID。与密钥配合使用 |
 | `FEISHU_APP_SECRET` | 飞书自建应用 App Secret |

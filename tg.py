@@ -11,20 +11,24 @@ import runtime_paths
 ROOT = Path(__file__).resolve().parent
 
 
-def load_env(path=None):
-    env_file = Path(path) if path else ROOT / ".env"
-    if not env_file.exists():
-        sys.exit(f"缺少 {env_file}。先复制 .env.example 再填。")
-
+def parse_env(text):
     values = {}
-    for raw in env_file.read_text(encoding="utf-8-sig").splitlines():
+    for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
         key = key.strip()
         values[key] = runtime_paths.parse_setting(key, value)
+    return values
 
+
+def load_env(path=None):
+    env_file = Path(path) if path else ROOT / ".env"
+    if not env_file.exists():
+        sys.exit(f"缺少 {env_file}。先复制 .env.example 再填。")
+
+    values = parse_env(env_file.read_text(encoding="utf-8-sig"))
     for key, value in values.items():
         os.environ.setdefault(key, value)
 

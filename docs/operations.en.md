@@ -20,13 +20,19 @@ Return to the [quick start](../README.en.md#quick-start) to copy the template an
 With the environment active, substitute `python` for `uv run`, as in `python inbox.py`.
 If using uv with video support, keep `uv run --extra video` for launch and maintenance commands.
 
+## Setup and diagnostics
+
+- Run `uv run python manage.py init` in the checkout. The Chinese wizard offers 1 for Feishu only (new install default), 2 for both channels and 3 for Telegram only. It copies the template and initializes Git in new folders only. Secret input is hidden. Enter keeps existing values. Edit `.env` manually to clear one. If you need a Telegram `CHAT_ID`, follow the manual steps in the README first.
+- Run `uv run python manage.py doctor` to check settings, directory permissions, sync state, recent logs, video dependencies and Windows processes and Startup entries. It never migrates state or sends messages. With Feishu enabled and credentials supplied, it requests a temporary token, lists groups and tries to read one message from one group, preferring an allowlisted group.
+- Run `uv run python manage.py doctor --offline` to skip Feishu requests. Network failures and inconclusive process checks produce a warning (提醒). Only items requiring action (需处理) cause exit code 1. Otherwise the exit code is 0. Use `uv run manage.py check` for archive content and links.
+
 ## Feishu setup
 
 1. Sign in to the [Feishu developer console](https://open.feishu.cn) with an account that can manage apps. Select your organization, create a custom app and enable the bot capability.
-2. Request `im:message`, `im:message:send_as_bot` and `im:chat:readonly` as listed in the [example configuration](../.env.example). Check access to group messages and the resource permissions for files and images.
+2. Check `im:chat:readonly` for listing groups, `im:message` and `im:message.group_msg` for group history, and `im:message:send_as_bot` for receipts. Check resource permissions for files and images too.
 3. Set `KB_ROOT`, `FEISHU_APP_ID` and `FEISHU_APP_SECRET` in `.env`. Run `uv run inbox.py` to open the connection.
-4. Choose a persistent connection for event subscriptions and add `im.message.receive_v1`. Create a release, publish it and complete any required approval.
-5. Invite the bot to a dedicated group, restart Inkstone and post a link as plain text. No public IP address or domain is required.
+4. Keep Inkstone running while saving the persistent connection event `im.message.receive_v1`. Create and publish a version and complete any required approval. Publish again after every permission change.
+5. Invite the bot to a dedicated group, send `/chatid` and set `FEISHU_CHAT_IDS` to the returned ID. Restart Inkstone and post a link as plain text. No public IP address or domain is required.
 
 The [Feishu adapter](../feishu.py) checks groups visible to the bot. `CHAT_ID` only restricts Telegram. Limit membership to groups you intend to archive.
 Live events support text, links, files and images. Send video links for processing. Both channels return transcripts to the originating chat.
@@ -128,6 +134,7 @@ Copy [`.env.example`](../.env.example), uncomment the lines you need and restart
 | `PROXY` | proxy address, shared by Telegram and fetching |
 | `TELEGRAM_ENABLED` | enable the Telegram channel, default `1`. Set `0` to disable |
 | `FEISHU_ENABLED` | enable the Feishu channel, default `1`. Set `0` to disable |
+| `FEISHU_CHAT_IDS` | comma-separated Feishu group IDs. Empty allows all groups |
 | `CHAT_ID` | Telegram chat ID allowed to submit items and receive notifications. When unset, the bot logs the chat ID without saving the message. |
 | `FEISHU_APP_ID` | Feishu custom app App ID. Also requires the app secret |
 | `FEISHU_APP_SECRET` | Feishu custom app App Secret |

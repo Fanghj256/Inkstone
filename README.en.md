@@ -52,6 +52,21 @@ The receipt confirms the file was written. The commit can fail independently, so
 These commands use PowerShell on Windows, Python 3.11+, Git and [uv](https://docs.astral.sh/uv/).
 Make sure Git has your name and email configured. A [pip setup](docs/operations.en.md#install-with-pip) works too.
 
+### Already have a Feishu app? Use the setup wizard
+
+From the Inkstone checkout, run these commands. To create an app, see [Feishu setup](docs/operations.en.md#feishu-setup).
+
+```powershell
+uv run python manage.py init
+uv run python manage.py doctor
+```
+
+The Chinese wizard defaults to Feishu only on a fresh install. Confirm creation of a new folder to copy the template and initialize Git, or choose your existing archive. Press Enter to keep saved values.
+For local checks only, run `uv run python manage.py doctor --offline`. No test messages are sent. Fix any items marked **需处理**.
+Start `uv run inbox.py` before saving the persistent connection event, then create and publish a version. Send `/chatid` in your dedicated group, set `FEISHU_CHAT_IDS` and restart.
+
+The manual steps below let you try local notes first. Skip the template and `.env` copy steps if you used the wizard.
+
 ### 1. Install Inkstone and create an archive
 
 Keep the code and your archive in separate repositories. Replace `D:\my-kb` with a path that **doesn’t exist yet**.
