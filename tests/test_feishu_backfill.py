@@ -432,3 +432,111 @@ class BackfillTest(unittest.TestCase):
         self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"pic")
         self.assertEqual((self.kb / "002-references/files/later.jpg").read_bytes(), b"later")
         self.assertNotIn("_backfill_pending", feishu._load_state())
+
+    def test_split_window_never_revives_replaced_live_command(self):
+        old = msg("old", 12001, text="/note")
+        new = msg("new", 13500, text="/idea")
+        self.live(old)
+        self.live(new)
+        self.now.return_value = 13.8
+        self.recover([old])
+        first = msg("first", 14000, "image", image_key="one")
+        second = msg("second", 15000, "image", image_key="two")
+        self.live(first)
+        self.live(second)
+        self.assertTrue((self.kb / "001-inbox/first.jpg").exists())
+        self.assertTrue((self.kb / "002-references/files/second.jpg").exists())
+        self.assertFalse((self.kb / "003-notes/second.jpg").exists())
+        self.now.return_value = 16
+        self.recover([new, first, second])
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+
+    def test_overridden_command_still_routes_earlier_history_after_restart(self):
+        old = msg("old", 12001, text="/note")
+        new = msg("new", 13500, text="/idea")
+        self.live(old)
+        self.live(new)
+        self.live(msg("first", 14000, "image", image_key="one"))
+        feishu._seen.clear()
+        self.now.return_value = 13.8
+        self.recover([old, msg("missed", 12500, "image", image_key="missed")])
+        self.assertTrue((self.kb / "003-notes/missed.jpg").exists())
+        self.live(msg("later", 15000, "image", image_key="two"))
+        self.assertTrue((self.kb / "002-references/files/later.jpg").exists())
+
+    def test_live_success_ahead_of_failed_pic_survives_restart(self):
+        prefix = msg("prefix", 12001, text="/note")
+        pic = msg("pic", 13000, "image", image_key="one")
+        later = msg("later", 14000, "image", image_key="two")
+        self.download.side_effect = [requests.Timeout(), b"later", b"pic"]
+        for item in (prefix, pic, later):
+            self.live(item)
+        done = feishu._load_state()["_live_done"]["oc_a"]
+        self.assertEqual(done["later"]["ms"], 14000)
+        self.assertNotIn("pic", done)
+        feishu._seen.clear()
+        channels._pending.clear()
+        state = self.recover([prefix, pic, later])
+        self.assertEqual(state["oc_a"], 20)
+        self.assertNotIn("_live_done", state)
+        self.assertNotIn("_boundary_live", state)
+        self.assertEqual(self.download.call_count, 3)
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"pic")
+        self.assertEqual((self.kb / "002-references/files/later.jpg").read_bytes(), b"later")
+        self.assertEqual(len(list(self.kb.rglob("later*.jpg"))), 1)
+
+    def test_live_success_at_checkpoint_boundary_survives_retry(self):
+        later = msg("later", 13000, "image", image_key="two")
+        self.live(later)
+        self.download.side_effect = [requests.Timeout(), b"pic"]
+        items = [msg("first", 13000), msg("pic", 13000, "image", image_key="one"), later]
+        state = self.recover(items)
+        self.assertNotIn("_live_done", state)
+        self.assertIn("later", state["_boundary_live"]["oc_a"])
+        feishu._seen.clear()
+        state = self.recover(items)
+        self.assertNotIn("_boundary_live", state)
+        self.assertEqual(state["oc_a"], 20)
+        self.assertEqual(self.download.call_count, 3)
+
+    def test_prune_missing_reservation_only_after_full_window_and_release(self):
+        prefix = msg("prefix", 12001, text="/note")
+        pic = msg("pic", 13000, "image", image_key="one")
+        new = msg("new", 13500, text="/idea")
+        self.download.side_effect = requests.Timeout()
+        for item in (prefix, pic, new):
+            self.live(item)
+        self.now.return_value = 13.8
+        state = self.recover([prefix])
+        self.assertEqual(state["_route_reservations"]["oc_a"]["pic"]["create_time_ms"], 13000)
+        self.now.return_value = 15
+        owner = object()
+        self.assertTrue(feishu._claim_message("pic", owner))
+        try:
+            self.assertIn("_route_reservations", self.recover([new]))
+        finally:
+            feishu._finish_message("pic", owner, False)
+        self.now.return_value = 16
+        state = self.recover([])
+        self.assertNotIn("_route_reservations", state)
+        self.assertEqual(state["_backfill_pending"]["oc_a"]["command_id"], "new")
+
+    def test_missing_reservation_pruned_on_first_complete_scan(self):
+        self.download.side_effect = requests.Timeout()
+        prefix = msg("prefix", 12001, text="/note")
+        new = msg("new", 13500, text="/idea")
+        self.live(prefix)
+        self.live(msg("pic", 13000, "image", image_key="one"))
+        self.live(new)
+        self.assertIn("pic", feishu._load_state()["_route_reservations"]["oc_a"])
+        state = self.recover([prefix, new])
+        self.assertEqual(state["oc_a"], 20)
+        self.assertNotIn("_route_reservations", state)
+        self.assertNotIn("_live_done", state)
+
+    def test_legacy_reservation_waits_for_its_expiry(self):
+        legacy = {"bound_msg_id": "gone", "folder": "003-notes", "until": 21000}
+        feishu._save_state({"oc_a": 10, "_route_reservations": {"oc_a": {"gone": legacy}}})
+        self.assertIn("_route_reservations", self.recover([]))
+        self.now.return_value = 22
+        self.assertEqual(self.recover([]), {"oc_a": 22})
