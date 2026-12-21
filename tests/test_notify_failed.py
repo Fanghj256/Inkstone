@@ -94,6 +94,8 @@ class FailedSummaryTest(unittest.TestCase):
         self.assertIn("FEISHU_CHAT_IDS", str(self.log.call_args))
 
     def test_live_during_backfill_preserved(self):
+        feishu._save_state({"oc_work": 123})
+
         def receive(*args):
             self.live("oc_dm")
             return []

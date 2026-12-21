@@ -62,7 +62,7 @@ If chat works but a fetch times out, check connectivity to the source separately
 Stopping the process has the same effect as shutting down the machine. Catch-up begins when Inkstone runs again.
 
 - **Telegram** can retrieve pending updates for up to 24 hours. The bot can’t read chat history. Check older links against local files, then resend any you missed.
-- **Feishu** polls group history alongside its live connection. It keeps a checkpoint per group in `feishu_state.json` in the checkout. Without a checkpoint it looks back 24 hours. Later recovery depends on permissions and available history. Only URLs in text messages qualify.
+- **Feishu** polls group history alongside its live connection. It keeps a checkpoint per group in `feishu_state.json` in the checkout. Each new chat starts at the current time. Recovery includes notes, /note messages, images, files and links in text, rich text and cards, subject to history access. A download or storage exception pauses that chat until the next poll. Other chats continue. Once a failed web fetch is recorded in failed/, polling moves on.
 - **Interrupted jobs** may disappear from the in-memory video queue. Check files and the JSON records in `002-references/failed/`. A hard shutdown may leave no error record.
 
 With Telegram configured, startup attempts to send a failure count and up to ten URLs with errors. Retries are manual.

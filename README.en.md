@@ -124,10 +124,10 @@ Web pages are fetched inline. Videos from both channels share a single backgroun
 | Channel | While running | After a restart |
 | --- | --- | --- |
 | Telegram | Long polling, restricted to `CHAT_ID` | Pending updates expire after 24 hours. Resend older links. |
-| Feishu | Persistent connection plus group history polling | Checks the last 24 hours on first run, then resumes from each group’s checkpoint. |
+| Feishu | Persistent connection plus group history polling | Starts at the current time for each new chat, then resumes from its checkpoint. |
 
 Use a private Feishu group with just you and the bot.
-History recovery picks up links in text messages only. Attachments and standalone notes need to be resent.
+History recovery includes notes, images, files and links shared in messages, rich text and cards.
 If a receipt goes missing, check your files and commits before [retrying](docs/operations.en.md#downtime-and-recovery).
 
 ### Supported sources

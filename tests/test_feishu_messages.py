@@ -242,10 +242,11 @@ class FeishuMessageTest(unittest.TestCase):
         msg = message("interactive", {"href": {"urlVal": {"url": ARTICLE}},
                                       "multi_url": {"pc_url": VIDEO}})
         event = SimpleNamespace(message=msg)
-        history = [{"message_id": msg.message_id, "msg_type": msg.message_type,
+        history = [{"sender": {"sender_type": "user"}, "create_time": "2000",
+                    "message_id": msg.message_id, "msg_type": msg.message_type,
                     "body": {"content": msg.content}}]
         with (
-            patch.object(feishu, "_load_state", return_value={}),
+            patch.object(feishu, "_load_state", side_effect=lambda: {"chat": 1}),
             patch.object(feishu, "_save_state"),
             patch.object(feishu, "_list_chats", return_value=[{"chat_id": "chat"}]),
             patch.object(feishu, "_history", return_value=history),
@@ -277,20 +278,25 @@ class FeishuMessageTest(unittest.TestCase):
             feishu._on_message(self.kb, event)
             thread.return_value.start.assert_called_once()
 
-    def test_backfill_links_only_and_dedup(self):
+    def test_backfill_links_notes_and_dedup(self):
         messages = [
             {"message_id": "bad", "msg_type": "interactive", "body": {"content": "{"}},
             {"message_id": "note", "msg_type": "post", "body": {"content": '{"title":"note"}'}},
             {"message_id": "mid", "msg_type": "interactive", "body": {"content": json.dumps({"url": VIDEO})}},
             {"message_id": "post", "msg_type": "post", "body": {"content": json.dumps({"title": ARTICLE})}},
         ]
+        for item in messages:
+            item.update(sender={"sender_type": "user"}, create_time="2000")
         with (
-            patch.object(feishu, "_load_state", return_value={}),
+            patch.object(feishu, "_load_state", side_effect=lambda: {"chat": 1}),
             patch.object(feishu, "_save_state"),
             patch.object(feishu, "_list_chats", return_value=[{"chat_id": "chat"}]),
             patch.object(feishu, "_history", return_value=messages * 2),
+            patch.object(channels, "save_text") as note,
             patch.object(channels, "handle_urls") as handle,
         ):
             feishu.backfill(self.kb)
         self.assertEqual([call.args[3] for call in handle.call_args_list], [[VIDEO], [ARTICLE]])
-        self.assertEqual(set(feishu._seen), {"mid", "post"})
+        note.assert_called_once()
+        self.assertEqual(note.call_args.args[1], "note")
+        self.assertEqual(set(feishu._seen), {"mid", "post", "note"})

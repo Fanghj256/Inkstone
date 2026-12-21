@@ -123,9 +123,11 @@ class FeishuWhitelistTest(unittest.TestCase):
                    "body": {"content": json.dumps({"text": "@_user_1 /CHATID"})}}
         link = {"message_id": "url", "msg_type": "text",
                 "body": {"content": json.dumps({"text": "https://example.com"})}}
+        for item in (command, link):
+            item.update(sender={"sender_type": "user"}, create_time="30000")
         with (
             patch.object(feishu.time, "time", return_value=100000),
-            patch.object(feishu, "_load_state", return_value={"oc_work": 10, "oc_group": 20}),
+            patch.object(feishu, "_load_state", return_value={"oc_work": 10, "oc_group": 20, "oc_dm": 15}),
             patch.object(feishu, "_save_state") as save,
             patch.object(feishu, "_list_chats") as chats,
             patch.object(feishu, "_history", side_effect=[[command], [link]]) as history,
@@ -134,7 +136,7 @@ class FeishuWhitelistTest(unittest.TestCase):
             feishu.backfill(self.kb)
         chats.assert_not_called()
         self.assertEqual(history.call_args_list, [
-            call("oc_dm", 13600, 100000), call("oc_group", 20, 100000)])
+            call("oc_dm", 15, 100000), call("oc_group", 20, 100000)])
         save.assert_called_once_with({"oc_work": 10, "oc_dm": 100000, "oc_group": 100000})
         handle.assert_called_once()
         self.assertEqual(handle.call_args.args[2:], ("oc_group", ["https://example.com"]))

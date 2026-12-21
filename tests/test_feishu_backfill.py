@@ -1,0 +1,150 @@
+"""离线验证飞书历史补收与断点恢复。"""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import call, patch
+
+import requests
+
+import channels
+import feishu
+import store
+
+
+def msg(mid, ms=12001, kind="text", **content):
+    return {"message_id": mid, "create_time": str(ms), "msg_type": kind,
+            "sender": {"sender_type": "user"},
+            "body": {"content": json.dumps(content or {"text": mid})}}
+
+
+class BackfillTest(unittest.TestCase):
+    def setUp(self):
+        self.kb = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, FEISHU_CHAT_IDS="oc_a"))
+        self.enterContext(patch.dict(feishu._seen, clear=True))
+        self.enterContext(patch.dict(channels._pending, clear=True))
+        self.enterContext(patch.object(feishu, "STATE_FILE", self.kb / "state.json"))
+        self.now = self.enterContext(patch.object(feishu.time, "time", return_value=20))
+        self.send = self.enterContext(patch.object(feishu, "send_text"))
+        self.download = self.enterContext(patch.object(feishu, "download_resource", return_value=b"data"))
+        self.enterContext(patch.object(store, "git_commit"))
+        feishu._save_state({"oc_a": 10})
+
+    def recover(self, items):
+        with patch.object(feishu, "_history", return_value=items):
+            feishu.backfill(self.kb)
+        return feishu._load_state()
+
+    def test_notes_files_and_card_isolation(self):
+        state = self.recover([
+            msg("idea"), msg("note", text="/note hello"), msg("prefix", text="/note"),
+            msg("pic", kind="image", image_key="img"),
+            msg("doc", kind="file", file_key="key", file_name="info.txt"),
+            msg("card", kind="interactive", title="/note display"),
+        ])
+        self.assertEqual(state, {"oc_a": 20})
+        self.assertEqual(self.download.call_args_list,
+                         [call("pic", "img", "image"), call("doc", "key", "file")])
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"data")
+        self.assertEqual((self.kb / "002-references/files/info.txt").read_bytes(), b"data")
+        inbox = [p.read_text(encoding="utf-8") for p in (self.kb / "001-inbox").glob("*.md")]
+        self.assertEqual(len(inbox), 2)
+        self.assertTrue(any("/note display" in body for body in inbox))
+        note, = (self.kb / "003-notes").glob("*.md")
+        self.assertIn("hello", note.read_text(encoding="utf-8"))
+
+    def test_skip_without_receipts(self):
+        items = [msg("bot") | {"sender": {"sender_type": "app"}},
+                 msg("unknown") | {"sender": {}}, msg("gone") | {"deleted": True},
+                 msg("cmd", text="/CHATID"), msg("empty", kind="interactive", elements=[]),
+                 msg("img", kind="post", content=[[{"tag": "img"}]])]
+        items.extend(msg(kind, kind=kind) for kind in ("audio", "media", "video", "sticker", "file"))
+        self.assertEqual(self.recover(items), {"oc_a": 20})
+        self.send.assert_not_called()
+        self.download.assert_not_called()
+        self.assertFalse(list(self.kb.rglob("*.md")))
+
+    def test_retry_same_millisecond_after_restart_and_other_chat(self):
+        os.environ["FEISHU_CHAT_IDS"] = "oc_a,oc_b"
+        feishu._save_state({"oc_a": 10, "oc_b": 10})
+        items = [msg("first"), msg("pic", kind="image", image_key="key"), msg("last", 13000)]
+        self.download.side_effect = [requests.Timeout(), b"ok"]
+        with patch.object(feishu, "_history", side_effect=[items, [msg("other")], items]) as history:
+            feishu.backfill(self.kb)
+            self.assertEqual(set(feishu._seen), {"first", "other"})
+            self.assertEqual(feishu._load_state(), {"oc_a": 12, "oc_b": 20,
+                                                    "_backfill_ids": {"oc_a": ["first"]}})
+            feishu._seen.clear()
+            feishu.backfill(self.kb)
+            history.assert_called_with("oc_a", 12, 20)
+        self.assertEqual(feishu._load_state(), {"oc_a": 20, "oc_b": 20})
+        self.assertEqual(len(list(self.kb.rglob("*.md"))), 3)
+        self.assertEqual((self.kb / "002-references/files/pic.jpg").read_bytes(), b"ok")
+
+    def test_handler_error_retries_in_process(self):
+        items = [msg("ok"), msg("retry", 14000), msg("later", 15000)]
+        with patch.object(channels, "handle_text", side_effect=[None, OSError(), None, None]) as handle:
+            self.assertEqual(self.recover(items)["oc_a"], 12)
+            self.assertEqual(list(feishu._seen), ["ok"])
+            self.assertEqual(self.recover(items), {"oc_a": 20})
+            self.assertEqual([c.args[3] for c in handle.call_args_list], ["ok", "retry", "retry", "later"])
+
+    def test_failed_record_must_be_saved_but_receipt_can_fail(self):
+        items = [msg("url", text="https://example.org/404")]
+        with patch.object(channels.extract, "fetch", side_effect=RuntimeError("404")) as fetch:
+            with patch.object(store, "save_failure", side_effect=OSError()):
+                self.assertEqual(self.recover(items), {"oc_a": 10})
+                self.assertNotIn("url", feishu._seen)
+            self.send.side_effect = requests.Timeout()
+            self.assertEqual(self.recover(items), {"oc_a": 20})
+            record, = (self.kb / "002-references/failed").glob("*.json")
+            self.assertEqual(json.loads(record.read_text(encoding="utf-8"))["error"], "404")
+            feishu._seen.clear()
+            self.now.return_value = 21
+            self.assertEqual(self.recover(items), {"oc_a": 21})
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_first_scan_only_initializes_allowed_chat(self):
+        os.environ["FEISHU_CHAT_IDS"] = "oc_new"
+        with patch.object(feishu, "_history") as history:
+            feishu.backfill(self.kb)
+            history.assert_not_called()
+        self.assertEqual(feishu._load_state(), {"oc_a": 10, "oc_new": 20})
+
+    def test_sort_across_pages_and_defer_current_second(self):
+        pages = [{"items": [msg("late", 14001), msg("boundary", 20000)],
+                  "has_more": True, "page_token": "next"},
+                 {"items": [msg("early", 11001), msg("middle", 14000)]}]
+        with (patch.object(feishu, "_api", side_effect=[{"code": 0, "data": p} for p in pages]) as api,
+              patch.object(channels, "handle_text") as handle):
+            feishu.backfill(self.kb)
+        self.assertEqual(api.call_args.kwargs["params"]["page_token"], "next")
+        self.assertEqual([c.args[3] for c in handle.call_args_list], ["early", "middle", "late"])
+        self.now.return_value = 21
+        self.assertEqual(self.recover([msg("boundary", 20000)]), {"oc_a": 21})
+        self.assertIn("boundary", feishu._seen)
+
+    def test_history_failure_on_second_page_keeps_checkpoint(self):
+        pages = [{"code": 0, "data": {"items": [msg("one")], "has_more": True,
+                                      "page_token": "next"}}, requests.Timeout()]
+        with patch.object(feishu, "_api", side_effect=pages):
+            feishu.backfill(self.kb)
+        self.assertEqual(feishu._load_state(), {"oc_a": 10})
+        self.assertFalse(feishu._seen)
+        self.send.assert_not_called()
+
+    def test_merge_concurrent_cursor_and_confirmed_chat(self):
+        def during_history(*args):
+            feishu._save_state({"oc_a": 10, "oc_else": 18, feishu._CONFIRMED: ["oc_live"],
+                                "_backfill_ids": {"oc_else": ["done"]}})
+            return [msg("idea")]
+
+        with patch.object(feishu, "_history", side_effect=during_history):
+            feishu.backfill(self.kb)
+        self.assertEqual(feishu._load_state(), {
+            "oc_a": 20, "oc_else": 18, feishu._CONFIRMED: ["oc_live"],
+            "_backfill_ids": {"oc_else": ["done"]},
+        })
