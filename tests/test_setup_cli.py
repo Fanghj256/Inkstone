@@ -45,7 +45,7 @@ class Sandbox(unittest.TestCase):
         self.output = []
 
     def assert_private(self):
-        for secret in (SECRET, TOKEN, CHAT, TENANT):
+        for secret in (SECRET, TOKEN, CHAT, TENANT, "secretpass", "secret%70ass", "proxyuser"):
             self.assertNotIn(secret, "\n".join(self.output))
 
 
@@ -109,6 +109,28 @@ class Wizard(Sandbox):
             self.assertEqual(self.wizard(str(self.kb), "", "cli", error), 1)
             self.assertEqual(self.env.read_bytes(), b"# untouched")
             self.assertIn("已取消初始化，未修改 .env", self.output)
+
+    def test_proxy_parts_hidden_in_prompts_and_path_errors(self):
+        proxy = "http://proxyuser:secret%70ass@127.0.0.1:10808"
+        self.env.write_text(f"KB_ROOT={self.kb}\nPROXY={proxy}\nINKSTONE_DATA_DIR=secretpass/proxyuser\n")
+        self.assertEqual(self.wizard("", "3", TOKEN, "123", "", ""), 0)
+        os.environ["HTTPS_PROXY"] = proxy
+        with self.assertRaises(OSError) as error:
+            with paths.safe_path_errors():
+                raise OSError("proxyuser/secretpass/secret%70ass")
+        self.assertEqual(str(error.exception), "***/***/***")
+
+    def test_case_variants_merge_in_place_and_load_new_value(self):
+        self.env.write_text(f"kb_root={self.kb}\ntoken=old1\n# retain\nToKeN=old2\nchat_id=123\n")
+        self.assertEqual(self.wizard("", "", TOKEN, "", "", ""), 0)
+        text = self.env.read_text()
+        self.assertIn(f"# retain\nTOKEN={TOKEN}\nchat_id=123", text)
+        self.assertNotIn("old", text)
+        self.assertEqual(text.upper().count("TOKEN="), 1)
+        tg.load_env(self.env)
+        self.assertEqual(os.environ["TOKEN"], TOKEN)
+        self.assertEqual(os.environ["CHAT_ID"], "123")
+        self.assertEqual(tg.parse_env("token=old\nTOKEN=new"), {"TOKEN": "new"})
 
     def test_reject_injection_and_invalid_paths(self):
         for bad in ("x\nTOKEN=bad", "a\rb", "a\x00", "a\u2028b", '"bad', "bad'", "$TOKEN", "%FEISHU_APP_SECRET%"):
@@ -212,6 +234,23 @@ class Doctor(Sandbox):
         self.write(INKSTONE_DATA_DIR=self.data / SECRET / TOKEN / CHAT)
         self.check(0, "***")
 
+    def test_proxy_parts_hidden_in_data_directory(self):
+        self.write(PROXY="http://proxyuser:secretpass@127.0.0.1:10808",
+                   INKSTONE_DATA_DIR=self.data / "proxyuser" / "secretpass")
+        self.check(0, "***")
+
+    def test_implicit_single_channel(self):
+        base = f"KB_ROOT={self.kb}\nINKSTONE_DATA_DIR={self.data}\n"
+        for channel in ("FEISHU_APP_ID=cli\nFEISHU_APP_SECRET=" + SECRET, "TOKEN=" + TOKEN + "\nCHAT_ID=123"):
+            self.env.write_text(base + channel)
+            self.check(0, "需处理 0 项")
+        self.env.write_text(base + f"FEISHU_APP_ID=cli\nFEISHU_APP_SECRET={SECRET}\nCHAT_ID=123")
+        self.check(0, "需处理 0 项")
+        self.env.write_text(base)
+        self.check(1, "至少启用")
+        self.env.write_text(base + "FEISHU_APP_ID=cli")
+        self.check(1, "FEISHU_APP_SECRET")
+
     def test_empty_and_bad_whitelist(self):
         self.write(FEISHU_CHAT_IDS="")
         self.check(0, "/chatid")
@@ -243,8 +282,34 @@ class Doctor(Sandbox):
         self.online(1, ["im:chat:readonly", "创建版本 → 发布"], AUTH, DENIED)
 
     def test_no_groups(self):
+        self.write(FEISHU_CHAT_IDS="")
         self.online(0, ["拉进专属收集群"], AUTH, page())
         self.http.get.assert_called_once()
+
+    def test_no_groups_with_whitelist(self):
+        self.online(1, ["白名单群不在列表", "拉机器人入群"], AUTH, page())
+        self.http.get.assert_called_once()
+
+    def test_other_business_errors_are_not_scope_errors(self):
+        self.online(1, ["业务码 12345"], AUTH, {"code": 12345, "msg": SECRET})
+        self.assertNotIn("im:chat:readonly", "\n".join(self.output))
+        self.online(1, ["机器人未入群"], AUTH, page(CHAT), {"code": 230002, "msg": "bot not in chat " + CHAT})
+        self.assertNotIn("im:message.group_msg", "\n".join(self.output))
+        self.online(0, ["过于频繁"], AUTH, {"code": 123, "msg": "rate limit " + SECRET})
+
+    def test_known_permission_codes_and_scope_message(self):
+        for error in ({"code": 99991679}, {"code": 111, "msg": "missing scope " + SECRET}):
+            self.online(1, ["im:chat:readonly"], AUTH, error)
+
+    def test_http_permission_and_transient_failures(self):
+        self.http.post.return_value = Mock(status_code=200, json=Mock(return_value=AUTH))
+        for status in (403, 429, 502):
+            self.http.get.return_value = Mock(status_code=status)
+            if status == 403:
+                self.check(1, "im:chat:readonly", online=True)
+            else:
+                self.check(0, f"HTTP {status}", online=True)
+                self.assertNotIn("im:chat:readonly", "\n".join(self.output))
 
     def test_missing_group(self):
         self.online(1, ["不在列表"], AUTH, page("oc_other"), page())
@@ -301,3 +366,25 @@ class Doctor(Sandbox):
                 manage.main()
             run.assert_called_once_with(True)
             self.assertEqual(result.exception.code, 1)
+
+    def test_python_option_operands_are_not_scripts(self):
+        script = f'"{self.root / "inbox.py"}"'
+
+        def count(args):
+            return win.instances(self.root, [dict(ProcessId=2, ParentProcessId=1, CommandLine="python " + args)])
+
+        for option in ("-W", "-X", "-Q", "--check-hash-based-pycs", "-m", "-c"):
+            self.assertEqual(count(f"{option} {script} unrelated.py"), 0)
+        self.assertEqual(count(f"-W ignore -X utf8 -- {script}"), 1)
+        self.assertEqual(count(f"-m unrelated {script}"), 0)
+
+    def test_startup_requires_real_target(self):
+        root = r"C:\my project"
+        other = r"C:\elsewhere\start-inbox.vbs"
+        for target in ("start-inbox.bat", "start-inbox.vbs", "inbox.py"):
+            self.assertTrue(win._startup_target(root, dict(target=root + "\\" + target, cwd="C:\\other")))
+        self.assertFalse(win._startup_target(root, dict(target=other, cwd=root)))
+        self.assertFalse(win._startup_target(root, dict(target="wscript.exe", args=other, cwd=root)))
+        self.assertTrue(win._startup_target(root, dict(target="wscript.exe", args="start-inbox.vbs", cwd=root)))
+        self.assertFalse(win._startup_target(root, f'echo "{root}\\start-inbox.bat"'))
+        self.assertTrue(win._startup_target(root, f'@call "{root}\\start-inbox.bat"'))

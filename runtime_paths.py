@@ -5,6 +5,7 @@ import re
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 STATE_NAME = "feishu_state.json"
@@ -56,10 +57,29 @@ _SENSITIVE = re.compile(
 )
 
 
+def sensitive_values(source):
+    for key, value in source.items():
+        if not _SENSITIVE.search(key):
+            continue
+        raw = parse_setting(key, value).strip()
+        yield raw
+        if "PROXY" in key.upper() and "@" in raw:
+            try:
+                url = urlsplit(raw if "://" in raw else "//" + raw)
+                parts = (url.username, url.password)
+            except ValueError:
+                # 即使代理主机格式错误也不要漏掉用户信息。
+                parts = raw.split("://", 1)[-1].rsplit("@", 1)[0].split(":", 1)
+            for part in parts:
+                if part:
+                    yield part
+                    yield unquote(part)
+
+
 def display(value, extra_secrets=()):
     """路径和系统错误都可能含有凭据，错误中的文件名还可能经过 repr 转义。"""
     text = str(value)
-    secrets = {parse_setting(key, val).strip() for key, val in os.environ.items() if _SENSITIVE.search(key)}
+    secrets = set(sensitive_values(os.environ))
     secrets.update(extra_secrets)
     for secret in sorted(filter(None, secrets), key=len, reverse=True):
         text = text.replace(repr(secret)[1:-1], "***").replace(secret, "***")

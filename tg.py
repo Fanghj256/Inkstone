@@ -9,6 +9,16 @@ import requests
 import runtime_paths
 
 ROOT = Path(__file__).resolve().parent
+SETUP_KEYS = {
+    "KB_ROOT", "INKSTONE_DATA_DIR", "TELEGRAM_ENABLED", "TOKEN", "CHAT_ID", "PROXY",
+    "FEISHU_ENABLED", "FEISHU_APP_ID", "FEISHU_APP_SECRET", "FEISHU_CHAT_IDS",
+}
+
+
+def env_key(key):
+    """向导管理的键跨平台统一大写，其他自定义键保留平台语义。"""
+    key = key.strip()
+    return key.upper() if os.name == "nt" or key.upper() in SETUP_KEYS else key
 
 
 def parse_env(text):
@@ -18,7 +28,7 @@ def parse_env(text):
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        key = key.strip()
+        key = env_key(key)
         values[key] = runtime_paths.parse_setting(key, value)
     return values
 

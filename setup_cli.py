@@ -44,7 +44,7 @@ def settings(values, *, override=False):
 def masked(value, config):
     secrets = []
     for source in (config, os.environ):
-        secrets.extend(v.strip() for k, v in source.items() if paths._SENSITIVE.search(k))
+        secrets.extend(paths.sensitive_values(source))
         secrets.extend(re.split(r"[,，\s]+", source.get("FEISHU_CHAT_IDS", "")))
         secrets.append(source.get("CHAT_ID", "").strip())
     return paths.display(value, secrets)
@@ -71,10 +71,17 @@ def _merge(text, changes):
     lines = text.splitlines(keepends=True)
     newline = "\r\n" if "\r\n" in text else "\n"
     remaining = dict(changes)
+    seen = set()
     for i in reversed(range(len(lines))):
         key, sep, _ = lines[i].partition("=")
-        key = key.strip()
-        if sep and key in remaining:
+        key = tg.env_key(key)
+        if not sep or key not in tg.SETUP_KEYS:
+            continue
+        if key in seen:
+            lines[i] = ""
+            continue
+        seen.add(key)
+        if key in remaining:
             ending = lines[i][len(lines[i].rstrip("\r\n")):]
             lines[i] = f"{key}={_format(key, remaining.pop(key))}{ending}"
     if remaining and lines and not lines[-1].endswith(("\r", "\n")):

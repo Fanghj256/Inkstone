@@ -81,17 +81,49 @@ def _whitelist(report):
     return ids
 
 
+class FeishuError(Exception):
+    """只携带可安全展示的诊断，不传播原始响应。"""
+
+    def __init__(self, level, message):
+        super().__init__(message)
+        self.level = level
+
+
 def _request(session, endpoint, **kwargs):
     method = session.post if "json" in kwargs else session.get
     response = method(feishu.BASE + endpoint, timeout=8, allow_redirects=False, **kwargs)
-    if response.status_code in (400, 401, 403):
+    status = response.status_code
+    if status == 429 or 500 <= status < 600:
+        raise FeishuError(WARN, f"飞书限流或服务暂时不可用（HTTP {status}），请稍后重试。")
+    if status == 403:
         return None
-    if response.status_code != 200:
+    if status != 200 and not 400 <= status < 500:
         raise requests.RequestException
-    body = response.json()
-    if not isinstance(body, dict) or "code" not in body:
+    try:
+        body = response.json()
+    except ValueError:
+        if status == 200:
+            raise
+        body = {}
+    if not isinstance(body, dict):
         raise ValueError
-    return body if body["code"] == 0 else None
+    code = body.get("code")
+    if status == 200 and code == 0:
+        return body
+    msg = str(body.get("msg", ""))
+    detail = f"业务码 {code}" if type(code) is int else f"HTTP {status}"
+    if re.search(r"rate limit|too many requests|frequency limit|限流|频率过高", msg, re.I):
+        raise FeishuError(WARN, f"飞书请求过于频繁（{detail}），请稍后重试。")
+    if "json" in kwargs:
+        return None
+    if re.search(r"not (?:in\b|a member)|chat (?:not found|does not exist)|不在群|群不存在", msg, re.I):
+        raise FeishuError(FAIL, f"飞书群不存在或机器人未入群（{detail}），请核对群 ID 和群成员。")
+    if code in (99991672, 99991679) or re.search(
+        r"permission denied|access denied|insufficient permission|missing scope|scope.*(?:required|denied)|权限不足|无权限", msg, re.I
+    ):
+        return None
+    action = "列群" if endpoint.endswith("/chats") else "读群历史"
+    raise FeishuError(FAIL, f"飞书{action}失败（{detail}），请在开放平台核对错误码和应用状态。")
 
 
 def _online(report, allowed):
@@ -128,15 +160,16 @@ def _online(report, allowed):
             params = {"page_size": 50, "page_token": cursor}
         if not complete:
             report(WARN, "列群分页重复或达到 20 页上限，白名单只核对了部分群，请手动确认。")
-        if not joined:
-            report(WARN, "未找到可试读的群，请把机器人拉进专属收集群。")
-            return
-        report(OK, f"已列出 {len(joined)} 个群。")
         missing = allowed.difference(joined)
         if missing and complete:
             report(FAIL, f"有 {len(missing)} 个白名单群不在列表中，请核对群 ID 或拉机器人入群。")
         elif allowed and not missing:
             report(OK, "机器人已加入所有白名单群。")
+        if not joined:
+            if not allowed or not complete:
+                report(WARN, "未找到可试读的群，请把机器人拉进专属收集群。")
+            return
+        report(OK, f"已列出 {len(joined)} 个群。")
         target = next((x for x in joined if x in allowed), joined[0])
         history = _request(session, "/im/v1/messages", headers=headers, params={
             "container_id_type": "chat", "container_id": target, "page_size": 1,
@@ -161,10 +194,16 @@ def _config(report, config, offline):
 
     enabled = []
     for name, keys in (("TELEGRAM", ("TOKEN", "CHAT_ID")), ("FEISHU", ("FEISHU_APP_ID", "FEISHU_APP_SECRET"))):
-        if os.getenv(name + "_ENABLED", "1").strip() == "0":
+        switch = os.getenv(name + "_ENABLED")
+        present = [bool(os.getenv(key, "").strip()) for key in keys]
+        if switch is not None and switch.strip() == "0":
+            continue
+        # inbox 只在有 TOKEN 时默认启动 Telegram，单独残留的 CHAT_ID 不会启用它。
+        configured = present[0] if name == "TELEGRAM" else any(present)
+        if switch is None and not configured:
             continue
         enabled.append(name)
-        ready = all(os.getenv(key, "").strip() for key in keys)
+        ready = all(present)
         pair = " 和 ".join(keys)
         report(OK if ready else FAIL, f"{pair} 已填写。" if ready else f"请同时填写 {pair}，不用时设 {name}_ENABLED=0。")
         if name == "FEISHU":
@@ -174,6 +213,8 @@ def _config(report, config, offline):
             elif ready:
                 try:
                     _online(report, allowed)
+                except FeishuError as exc:
+                    report(exc.level, str(exc))
                 except (requests.RequestException, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
                     report(WARN, "无法完成飞书检查，请检查网络、代理或服务响应，稍后重试或加 --offline。")
             report(WARN, "先启动 uv run inbox.py，再保存长连接事件 im.message.receive_v1，改权限后点「创建版本 → 发布」。")

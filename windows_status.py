@@ -19,7 +19,7 @@ $shell = New-Object -ComObject WScript.Shell
 $entries = @(foreach ($file in Get-ChildItem -LiteralPath $startup -File) {
     if ($file.Extension -eq '.lnk') {
         $link = $shell.CreateShortcut($file.FullName)
-        "$($link.TargetPath) $($link.Arguments) $($link.WorkingDirectory)"
+        @{target=$link.TargetPath; args=$link.Arguments; cwd=$link.WorkingDirectory}
     } elseif ($file.Extension -in '.bat','.cmd','.vbs','.ps1') {
         Get-Content -LiteralPath $file.FullName -Raw
     }
@@ -37,6 +37,48 @@ def _probe():
     return json.loads(result.stdout)
 
 
+def _args(command):
+    return [x.strip('"') for x in re.findall(r'"[^"]*"|\S+', command)]
+
+
+def _python_script(args):
+    options = iter(args)
+    for arg in options:
+        if arg == "--":
+            return next(options, "")
+        if arg in ("-W", "-X", "-Q", "--check-hash-based-pycs"):
+            next(options, None)
+        elif arg == "-" or arg.startswith(("-m", "-c")):
+            return ""
+        elif not arg.startswith("-"):
+            return arg
+    return ""
+
+
+def _startup_target(root, entry):
+    base = ntpath.normcase(str(root))
+    targets = {ntpath.join(base, name) for name in ("start-inbox.vbs", "start-inbox.bat", "inbox.py")}
+
+    def matches(command, cwd=""):
+        if not command:
+            return False
+        target, *args = command
+        exe = ntpath.basename(target).lower().removesuffix(".exe")
+        if exe in ("python", "pythonw", "py"):
+            target = _python_script(args)
+        elif exe in ("wscript", "cscript"):
+            target = next((arg for arg in args if not arg.startswith("//")), "")
+        elif exe in ("call", "cmd"):
+            target = next((arg for arg in args if not arg.startswith("/")), "")
+        return ntpath.normcase(ntpath.normpath(ntpath.join(cwd, target))) in targets
+
+    if isinstance(entry, dict):
+        return matches([entry["target"], *_args(entry.get("args") or "")], entry.get("cwd") or "")
+    if ntpath.normcase(entry) in targets:
+        return True
+    return any(matches(_args(line.lstrip(" \t@&"))) for line in entry.splitlines())
+
+
 def instances(root, processes):
     """只计能归属本仓库的 Python，合并 Windows venv 启动器和子进程。"""
     base = ntpath.normcase(str(root))
@@ -45,17 +87,16 @@ def instances(root, processes):
     candidates = {}
     local = set()
     for row in processes:
-        cmd = ntpath.normcase(row["CommandLine"] or "")
         exe = ntpath.normcase(row.get("ExecutablePath") or "")
-        args = [x.strip('"') for x in re.findall(r'"[^"]*"|\S+', cmd)]
-        if not args or ntpath.basename(args[0]) not in ("python", "python.exe", "pythonw.exe"):
+        args = _args(row["CommandLine"] or "")
+        if not args or ntpath.basename(args[0]).lower() not in ("python", "python.exe", "pythonw.exe"):
             continue
-        target = next((x for x in args[1:] if not x.startswith("-") or x in ("-m", "-c")), "")
+        target = ntpath.normcase(_python_script(args[1:]))
         if target not in (script, "inbox.py", ".\\inbox.py"):
             continue
         pid = row["ProcessId"]
         candidates[pid] = row["ParentProcessId"]
-        if target == script or exe.startswith(venv) or args[0].startswith(venv):
+        if target == script or exe.startswith(venv) or ntpath.normcase(args[0]).startswith(venv):
             local.add(pid)
     return sum(candidates[pid] not in local for pid in local)
 
@@ -73,10 +114,7 @@ def check_windows(root, report):
             report(False, f"检测到 {count} 个独立实例，请检查是否重复启动。")
         else:
             report(False, "未识别到本仓库实例，可用 uv run inbox.py 或 start-inbox.bat 启动。")
-        base = ntpath.normcase(str(root))
-        found = any(re.search(re.escape(base) + r'(?=\\|["\s]|$)', ntpath.normcase(entry))
-                    and re.search(r"start-inbox\.(vbs|bat|cmd|ps1)\b", entry, re.I)
-                    for entry in info["entries"])
+        found = any(_startup_target(root, entry) for entry in info["entries"])
         if found:
             report(True, "Windows 启动文件夹有本仓库的 start-inbox 启动项。")
         else:
