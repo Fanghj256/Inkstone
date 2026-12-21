@@ -19,11 +19,14 @@ import video
 class FeishuHistoryTest(unittest.TestCase):
     def test_reads_next_page(self):
         def response(data):
-            result = Mock()
+            result = Mock(status_code=200)
             result.json.return_value = {"code": 0, "data": data}
             return result
 
-        with patch.object(feishu, "_session") as session, patch.object(feishu, "tenant_token"):
+        with (
+            patch.object(feishu, "_session") as session,
+            patch.object(feishu, "_token_snapshot", return_value=("token", 1)),
+        ):
             get = session.return_value.__enter__.return_value.get
             get.side_effect = [
                 response({"items": [{"message_id": "first"}], "has_more": True, "page_token": "next"}),
@@ -37,12 +40,13 @@ class FeishuHistoryTest(unittest.TestCase):
     def test_api_error_does_not_advance_cursor(self):
         with (
             patch.object(feishu, "_session") as session,
-            patch.object(feishu, "tenant_token"),
+            patch.object(feishu, "_token_snapshot", return_value=("token", 1)),
             patch.object(feishu, "_list_chats", return_value=[{"chat_id": "chat"}]),
             patch.object(feishu, "_load_state", return_value={"chat": 100}),
             patch.object(feishu, "_save_state") as save,
         ):
             get = session.return_value.__enter__.return_value.get
+            get.return_value.status_code = 200
             get.return_value.json.return_value = {"code": 999, "msg": "temporary failure"}
             feishu.backfill(Path("."))
 

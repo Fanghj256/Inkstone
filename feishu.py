@@ -20,9 +20,10 @@ BASE = "https://open.feishu.cn/open-apis"
 _SEEN_LIMIT = 2000
 _seen = OrderedDict()
 _seen_lock = threading.Lock()
-_TOKEN_ERRORS = {99991661, 99991663, 99991664, 99991668, 99991671}
+# 飞书通用错误码：仅重试租户凭证失效，不重试应用/用户凭证或格式错误。
+_TOKEN_ERRORS = {99991663, 99991665}
 _token_lock = threading.Lock()
-_token = {"value": "", "expires_at": 0.0}
+_token = {"value": "", "expires_at": 0.0, "credentials": None, "generation": 0}
 
 
 def _session():
@@ -58,20 +59,28 @@ def _credentials():
     return app_id, app_secret
 
 
-def tenant_token(force=False, *, stale_token=None):
-    """同一个旧凭证只刷新一次，等待锁的线程直接复用新凭证。"""
-    with _token_lock:
-        current = _token["value"]
-        if current and time.time() < _token["expires_at"]:
-            if not force or (stale_token is not None and current != stale_token):
-                return current
+def tenant_token(force=False):
+    return _token_snapshot(force=force)[0]
 
-        app_id, app_secret = _credentials()
+
+def _token_snapshot(*, force=False, stale_generation=None):
+    """在同一把锁内取得凭证和版本，即使刷新返回相同字符串也能合并请求。"""
+    with _token_lock:
+        credentials = _credentials()
+        generation = _token["generation"]
+        if credentials != _token["credentials"]:
+            _token.update(value="", expires_at=0.0, credentials=None)
+        if _token["value"] and time.time() < _token["expires_at"]:
+            if not force or (stale_generation is not None and generation != stale_generation):
+                return _token["value"], generation
+
+        app_id, app_secret = credentials
         r = _session().post(
             f"{BASE}/auth/v3/tenant_access_token/internal",
-            json={"app_id": app_id, "app_secret": app_secret}, timeout=30,
+            json={"app_id": app_id, "app_secret": app_secret}, timeout=30, allow_redirects=False,
         )
-        r.raise_for_status()
+        if r.status_code != 200:
+            raise RuntimeError(f"飞书鉴权失败：HTTP {r.status_code}")
         data = r.json()
         value = _string(data.get("tenant_access_token")).strip()
         ttl = data.get("expire", 7200)
@@ -79,37 +88,51 @@ def tenant_token(force=False, *, stale_token=None):
             raise RuntimeError(f"飞书鉴权失败：{data.get('code')} {data.get('msg')}")
 
         expires_at = time.time() + max(ttl / 2, ttl - 300)
-        _token.update(value=value, expires_at=expires_at)
-        return value
+        generation += 1
+        _token.update(value=value, expires_at=expires_at, credentials=credentials, generation=generation)
+        return value, generation
+
+
+def _download_error(response):
+    """网关可能遗漏 JSON 类型。仅对小响应猜测类型，明确的附件保持原样。"""
+    raw = response.content
+    if response.status_code == 200 and response.headers.get("Content-Disposition"):
+        return None
+    declared_json = "json" in response.headers.get("Content-Type", "").lower()
+    if not declared_json and (len(raw) > 64 * 1024 or not raw.lstrip().startswith(b"{")):
+        return None
+    try:
+        body = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return None
+    code = body.get("code") if isinstance(body, dict) else None
+    return code if type(code) is int and code else None
 
 
 def _api(request, url, *, download=False, check_status=False, **kwargs):
     """仅鉴权失败时重放一次。下载成功时直接返回原始字节。"""
-    token = tenant_token()
+    token, generation = _token_snapshot()
     for attempt in range(2):
         if attempt:
-            token = tenant_token(force=True, stale_token=token)
+            token, generation = _token_snapshot(force=True, stale_generation=generation)
             if "files" in kwargs:
                 kwargs["files"]["file"][1].seek(0)
         response = request(url, headers={"Authorization": f"Bearer {token}"}, **kwargs)
         if response.status_code == 401 and not attempt:
             continue
 
-        # 正常附件（包括用户上传的 JSON 文件）不当成 API 错误解析。
-        if download and response.status_code == 200 and (
-            response.headers.get("Content-Disposition")
-            or "json" not in response.headers.get("Content-Type", "").lower()
-        ):
-            return response.content
-        try:
-            body = response.json()
-        except ValueError:
-            if not download:
+        if download:
+            code = _download_error(response)
+        else:
+            try:
+                body = response.json()
+            except ValueError:
                 response.raise_for_status()
                 raise
-            body = None
-        code = body.get("code") if isinstance(body, dict) else None
-        if not attempt and isinstance(code, int) and code in _TOKEN_ERRORS:
+            code = body.get("code")
+        status = response.status_code
+        if (not attempt and (200 <= status < 300 or 400 <= status < 500)
+                and type(code) is int and code in _TOKEN_ERRORS):
             continue
         if download:
             if response.status_code != 200 or code:
