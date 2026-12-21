@@ -274,6 +274,20 @@ class Doctor(Sandbox):
         path = r"C:\folder/subdir\file.txt"
         self.assertEqual(paths.display(path, ("", ".", "/", "\\", "//", "./", "x/..")), path)
 
+    def test_collapsed_single_segment_only_matches_at_boundaries(self):
+        for encoded, segment in (("e", "e"), ("-", "-"), ("%23", "#"), ("file", "file")):
+            proxy = f"http://user:x%2F..%2F{encoded}@localhost"
+            with self.subTest(segment=segment), patch.dict(os.environ, PROXY=proxy):
+                ordinary = "folder/test-file#example"
+                self.assertEqual(paths.display(ordinary), ordinary)
+                self.assertEqual(paths.display("folder/test-file"), "folder/test-file")
+                self.assertEqual(paths.display(f"{segment}/dir\\{segment}"), r"***/dir\***")
+                self.assertEqual(paths.display(f"'{segment}' {segment} \"{segment}\""), "'***' *** \"***\"")
+                self.assertEqual(paths.display(f"prefix-x/../{segment}-suffix"), "prefix-***-suffix")
+                self.assertEqual(paths.display(f"prefix-x%2F..%2F{encoded}-suffix"), "prefix-***-suffix")
+                self.assertEqual(paths.display(f"a{segment}b", (segment,)), "a***b")
+        self.assertEqual(paths.display("a/../b", ("x/../..",)), "a/../b")
+
     def test_implicit_single_channel(self):
         base = f"KB_ROOT={self.kb}\nINKSTONE_DATA_DIR={self.data}\n"
         for channel in ("FEISHU_APP_ID=cli\nFEISHU_APP_SECRET=" + SECRET, "TOKEN=" + TOKEN + "\nCHAT_ID=123"):

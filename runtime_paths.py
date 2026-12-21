@@ -82,12 +82,13 @@ def _secret_variants(secret):
     # 保留原文，同时覆盖路径折叠、分隔符转换和异常文件名的 repr 转义。
     unix = secret.replace("\\", "/")
     for path in {secret, posixpath.normpath(unix), ntpath.normpath(secret)}:
-        if path.strip("/\\") in ("", "."):
+        if path.strip("/\\") in ("", ".", ".."):
             continue
+        # 折叠后可能只剩一个字母，只有原始凭据和多段路径可做子串替换。
+        segment_only = path != secret and "/" not in path and "\\" not in path
         for form in {path, path.replace("/", "\\"), path.replace("\\", "/")}:
-            yield form
-            yield repr(form)[1:-1]
-            yield form.replace("\\", "\\\\")
+            for variant in {form, repr(form)[1:-1], form.replace("\\", "\\\\")}:
+                yield variant, segment_only
 
 
 def display(value, extra_secrets=()):
@@ -96,8 +97,12 @@ def display(value, extra_secrets=()):
     secrets = set(sensitive_values(os.environ))
     secrets.update(extra_secrets)
     variants = {variant for secret in secrets if secret for variant in _secret_variants(secret)}
-    for variant in sorted(variants, key=len, reverse=True):
-        text = text.replace(variant, "***")
+    for variant, segment_only in sorted(variants, key=lambda item: -len(item[0])):
+        if segment_only:
+            pattern = r"""(?<![^/\\'"\s])""" + re.escape(variant) + r"""(?![^/\\'"\s])"""
+            text = re.sub(pattern, "***", text)
+        else:
+            text = text.replace(variant, "***")
     return text
 
 
