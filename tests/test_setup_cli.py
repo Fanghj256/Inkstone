@@ -254,6 +254,26 @@ class Doctor(Sandbox):
                     raise OSError(2, "missing", r"C:\test\password")
             self.assertNotIn("password", str(error.exception))
 
+    def test_proxy_password_collapsed_paths(self):
+        for encoded, raw in (("test%2F.%2Fpassword", "test/./password"),
+                             ("test%2F%2Fpassword", "test//password")):
+            proxy = f"http://user:{encoded}@localhost"
+            with self.subTest(encoded=encoded, source="doctor"):
+                self.write(PROXY=proxy, INKSTONE_DATA_DIR=raw)
+                self.check(0, "***")
+                self.assertNotIn("password", "\n".join(self.output))
+            with self.subTest(encoded=encoded, source="errors"), patch.dict(os.environ, PROXY=proxy):
+                with self.assertRaises(OSError) as error:
+                    with paths.safe_path_errors():
+                        raise OSError(2, "missing", r"C:\test\password")
+                self.assertNotIn("password", str(error.exception))
+                for form in (raw, "test/password", r"test\password", r"test\\password"):
+                    self.assertEqual(paths.display(form), "***")
+
+    def test_ignored_path_fragments_do_not_mask_punctuation(self):
+        path = r"C:\folder/subdir\file.txt"
+        self.assertEqual(paths.display(path, ("", ".", "/", "\\", "//", "./", "x/..")), path)
+
     def test_implicit_single_channel(self):
         base = f"KB_ROOT={self.kb}\nINKSTONE_DATA_DIR={self.data}\n"
         for channel in ("FEISHU_APP_ID=cli\nFEISHU_APP_SECRET=" + SECRET, "TOKEN=" + TOKEN + "\nCHAT_ID=123"):

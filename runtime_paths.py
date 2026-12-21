@@ -1,6 +1,8 @@
 """运行路径在 .env 加载后按需解析。查询路径本身不创建目录。"""
 
+import ntpath
 import os
+import posixpath
 import re
 import sys
 from contextlib import contextmanager
@@ -76,16 +78,24 @@ def sensitive_values(source):
                     yield unquote(part)
 
 
+def _secret_variants(secret):
+    # 保留原文，同时覆盖路径折叠、分隔符转换和异常文件名的 repr 转义。
+    unix = secret.replace("\\", "/")
+    for path in {secret, posixpath.normpath(unix), ntpath.normpath(secret)}:
+        if path.strip("/\\") in ("", "."):
+            continue
+        for form in {path, path.replace("/", "\\"), path.replace("\\", "/")}:
+            yield form
+            yield repr(form)[1:-1]
+            yield form.replace("\\", "\\\\")
+
+
 def display(value, extra_secrets=()):
     """路径和系统错误都可能含有凭据，错误中的文件名还可能经过 repr 转义。"""
     text = str(value)
     secrets = set(sensitive_values(os.environ))
     secrets.update(extra_secrets)
-    variants = set()
-    for secret in filter(None, secrets):
-        # 路径解析可能统一分隔符，OSError 又会用 repr 显示文件名。
-        for form in (secret, secret.replace("/", "\\"), secret.replace("\\", "/")):
-            variants.update((form, repr(form)[1:-1], form.replace("\\", "\\\\")))
+    variants = {variant for secret in secrets if secret for variant in _secret_variants(secret)}
     for variant in sorted(variants, key=len, reverse=True):
         text = text.replace(variant, "***")
     return text
