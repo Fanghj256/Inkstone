@@ -471,6 +471,7 @@ def _telegram_supervisor(kb):
             time.sleep(30)
 
 
+@runtime_paths.safe_path_errors()
 def _setup_bot_logging():
     """仅在常驻 bot 模式启用轮转文件日志；可通过环境变量调整或关闭。"""
     log_path = runtime_paths.log_file()

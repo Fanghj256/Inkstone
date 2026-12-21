@@ -459,7 +459,7 @@ _CONFIRMED = "_confirmed_user_chats"
 @contextmanager
 def _state_transaction():
     """从读到写持有同一把锁。锁文件不随 JSON 替换，也不能在解锁时删除。"""
-    with _state_lock:
+    with _state_lock, runtime_paths.safe_path_errors():
         if hasattr(_transaction, "path"):
             yield
             return

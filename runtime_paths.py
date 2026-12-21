@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -13,11 +14,31 @@ _PATH_VARS = {"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME",
 _VARIABLE = re.compile(r"\$\{(\w+)\}|\$(\w+)|%(\w+)%")
 
 
-def _setting(name):
-    value = os.environ.get(name, "").strip()
-    if len(value) >= 2 and value[0] in "'\"" and value[0] == value[-1]:
-        value = value[1:-1].strip()
+def parse_setting(name, value):
+    """路径只接受一层配对引号。解析后的值再次读取时保持不变。"""
+    value = value.strip()
+    quotes = ("'", '"')
+    if len(value) >= 2 and value.startswith(quotes) and value[0] == value[-1]:
+        value = value[1:-1]
+    if name.upper() in _PATH_VARS | {"INKSTONE_DATA_DIR", "LOG_FILE"}:
+        value = value.strip()
+        if value.startswith(quotes) or value.endswith(quotes):
+            raise ValueError(f"{name} 的路径只能用一对匹配的外引号。")
     return value
+
+
+def _setting(name):
+    return parse_setting(name, os.environ.get(name, ""))
+
+
+def _home():
+    try:
+        home = Path.home()
+    except RuntimeError:
+        home = None
+    if home is None or not home.is_absolute():
+        raise ValueError("无法确定用户主目录，请将 INKSTONE_DATA_DIR 设置为绝对路径。")
+    return home
 
 
 def _expand(match):
@@ -29,27 +50,46 @@ def _expand(match):
     return _setting(name)
 
 
-def display(path):
-    text = str(path)
-    for key in ("TOKEN", "FEISHU_APP_SECRET"):
-        secret = _setting(key)
-        if secret:
-            text = text.replace(secret, "***")
+_SENSITIVE = re.compile(
+    r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL|COOKIE|PROXY", re.I
+)
+
+
+def display(value):
+    """路径和系统错误都可能含有凭据，错误中的文件名还可能经过 repr 转义。"""
+    text = str(value)
+    secrets = {parse_setting(key, val).strip() for key, val in os.environ.items() if _SENSITIVE.search(key)}
+    for secret in sorted(filter(None, secrets), key=len, reverse=True):
+        text = text.replace(repr(secret)[1:-1], "***").replace(secret, "***")
     return text
+
+
+@contextmanager
+def safe_path_errors():
+    """阻止原始文件名通过异常消息或 traceback 的异常链泄露。"""
+    try:
+        yield
+    except OSError as exc:
+        raise type(exc)(display(exc)) from None
+    except (ValueError, RuntimeError) as exc:
+        raise ValueError(display(exc)) from None
 
 
 def data_dir():
     custom = _setting("INKSTONE_DATA_DIR")
     if custom:
-        return (ROOT / Path(_VARIABLE.sub(_expand, custom)).expanduser()).resolve()
+        path = Path(_VARIABLE.sub(_expand, custom))
+        if path.parts and path.parts[0] == "~":
+            path = _home().joinpath(*path.parts[1:])
+        return (ROOT / path.expanduser()).resolve()
     if sys.platform == "win32":
         local = _setting("LOCALAPPDATA")
-        base = Path(local) if Path(local).is_absolute() else Path.home() / "AppData/Local"
+        base = Path(local) if Path(local).is_absolute() else _home() / "AppData/Local"
         return base / "Inkstone"
     if sys.platform == "darwin":
-        return Path.home() / "Library/Application Support/Inkstone"
+        return _home() / "Library/Application Support/Inkstone"
     xdg = _setting("XDG_DATA_HOME")
-    return (Path(xdg) if Path(xdg).is_absolute() else Path.home() / ".local/share") / "inkstone"
+    return (Path(xdg) if Path(xdg).is_absolute() else _home() / ".local/share") / "inkstone"
 
 
 def log_file():
@@ -59,6 +99,7 @@ def log_file():
     return Path(raw).absolute() if raw else data_dir() / "inbox.log"
 
 
+@safe_path_errors()
 def show_paths():
     print(f"运行数据目录：{display(data_dir())}", flush=True)
     print(f"日志文件：{display(log_file() or '已关闭文件日志')}", flush=True)

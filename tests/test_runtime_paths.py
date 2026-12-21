@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import traceback
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -258,3 +259,64 @@ print('done', flush=True)
         self.assertEqual(child.wait(timeout=15), 0)
         self.assertEqual(child.stdout.readline().strip(), "done")
         self.assertEqual(feishu._load_state()[feishu._CONFIRMED], ["oc_child", "oc_parent"])
+
+    def test_lock_directory_does_not_leak_in_errors(self):
+        os.environ.update(TOKEN="fake-private", INKSTONE_DATA_DIR=str(self.home / "fake-private"))
+        (paths.data_dir() / "feishu_state.json.lock").mkdir(parents=True)
+        with patch("builtins.print") as output:
+            self.assertEqual(feishu.startup_state(), {})
+            feishu._confirm_user_chat("oc_work")
+            self.assertEqual(feishu.summary_targets(), [])
+        self.assertNotIn("fake-private", str(output.call_args_list))
+        self.assertIn("跳过失败提醒", str(output.call_args_list))
+
+    def test_log_initialization_and_state_errors_hide_secrets_in_tracebacks(self):
+        os.environ.update(FEISHU_APP_SECRET="secret-part", SERVICE_API_KEY="private-part")
+        folder = self.home / "secret-part" / "private-part"
+        os.environ["INKSTONE_DATA_DIR"] = str(folder)
+        (folder / "inbox.log").mkdir(parents=True)
+        self.old.write_bytes(self.raw)
+        for operation, action in (
+            (None, inbox._setup_bot_logging),
+            (PUBLISH, feishu._load_state),
+            ("os.replace", lambda: feishu._save_state(self.state)),
+            ("pathlib.Path.read_bytes", feishu._load_state),
+        ):
+            with self.subTest(operation=operation):
+                try:
+                    if operation:
+                        with patch(operation, side_effect=PermissionError(13, "denied", str(folder))):
+                            action()
+                    else:
+                        action()
+                except OSError:
+                    detail = traceback.format_exc()
+                    self.assertNotIn("secret-part", detail)
+                    self.assertNotIn("private-part", detail)
+                else:
+                    self.fail("expected simulated file error")
+
+    def test_env_and_process_reject_bad_outer_quotes_consistently(self):
+        env = self.root / ".env"
+        for raw in ('"data', "data'", '"data\'', '""data""', '"\'data\'"'):
+            with self.subTest(raw=raw):
+                os.environ["INKSTONE_DATA_DIR"] = raw
+                with self.assertRaises(ValueError):
+                    paths.data_dir()
+                del os.environ["INKSTONE_DATA_DIR"]
+                env.write_text(f"INKSTONE_DATA_DIR={raw}\n", encoding="utf8")
+                with self.assertRaises(ValueError):
+                    inbox.tg.load_env(env)
+                    paths.data_dir()
+        env.write_text('INKSTONE_DATA_DIR="../data"\n', encoding="utf8")
+        inbox.tg.load_env(env)
+        self.assertEqual(paths.data_dir(), self.data)
+
+    def test_relative_home_never_falls_back_to_cwd(self):
+        os.environ.update(INKSTONE_DATA_DIR="", HOME="relative-secret", USERPROFILE="relative-secret",
+                          LOCALAPPDATA="relative", XDG_DATA_HOME="relative")
+        for platform in ("win32", "darwin", "linux"):
+            with self.subTest(platform=platform), patch.object(sys, "platform", platform):
+                with self.assertRaisesRegex(ValueError, "绝对路径") as error:
+                    paths.data_dir()
+                self.assertNotIn("relative-secret", str(error.exception))

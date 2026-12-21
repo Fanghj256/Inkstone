@@ -6,6 +6,8 @@ from pathlib import Path
 
 import requests
 
+import runtime_paths
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -20,7 +22,8 @@ def load_env(path=None):
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
+        key = key.strip()
+        values[key] = runtime_paths.parse_setting(key, value)
 
     for key, value in values.items():
         os.environ.setdefault(key, value)
