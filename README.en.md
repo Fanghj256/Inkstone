@@ -1,6 +1,6 @@
 [中文](README.md) | **English**
 
-![Inkstone · Share a link from your phone to local Markdown, auto-archived with Git](assets/readme/hero-en.webp)
+![Inkstone · Send via Feishu on mobile to local Markdown, auto-archived with Git](assets/readme/hero-en.webp)
 
 Inkstone turns links you send via Telegram or Feishu into local Markdown files, commits them to Git and sends the filenames back to your phone.
 
@@ -125,19 +125,9 @@ The bot prints its data directory at startup. On Windows, look in `%LOCALAPPDATA
 
 ## How a link reaches disk
 
-```mermaid
-flowchart LR
-    subgraph IN["Channels"]
-        TG["Telegram<br/>Long polling"]
-        FS["Feishu<br/>Events + history"]
-    end
-    IN --> ROUTE["inbox.py<br/>channels.py routing"]
-    ROUTE --> SRC["sources/<br/>Text + metadata"]
-    ROUTE --> VID["video.py<br/>Transcript + frames"]
-    SRC --> STORE["store.py<br/>Dedupe + atomic write"]
-    VID --> STORE
-    STORE --> KB["Local Markdown<br/>Auto Git commit"]
-```
+![Inkstone v0.2.0 Feishu-first architecture overview: Feishu group direct input → persistent events and backfill → web, video and file pipelines → local Markdown KB with automatic Git commits](assets/readme/workflow-feishu-en.svg)
+
+> Explore the full offline-ready [interactive architecture diagram](docs/architecture.html) in a browser (Chinese, with theme toggle, guided views, and source links).
 
 [inbox.py](inbox.py) starts the configured channels. [channels.py](channels.py) handles links, message prefixes and receipts.
 Web pages are fetched inline. Videos from both channels share a single background queue.
@@ -216,7 +206,7 @@ See the [setup, measurements and caveats](docs/sag-layer.en.md).
 - [Operations guide](docs/operations.en.md) · Feishu permissions, startup, proxy changes, configuration, troubleshooting and private backups
 - [Video processing](docs/video.en.md) · Captions, transcription, frame selection and file sizes
 - [Maintenance and development](docs/operations.en.md#maintenance-and-development) · Archive checks, recorded deletions, new sources and offline tests
-- [Early interactive diagram](docs/architecture.html) · Download and open locally to explore the original Telegram path (in Chinese)
+- [Interactive architecture diagram](docs/architecture.html) · Download and open offline to explore the v0.2.0 Feishu-first architecture and optional Telegram channel (in Chinese)
 - [Changelog](CHANGELOG.md)
 
 ## Credits and license

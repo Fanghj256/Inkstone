@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="560" viewBox="0 0 1200 560"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Inkstone v0.2.0 Feishu-first architecture overview</title>
+  <desc id="desc">Overview of Inkstone v0.2.0: send links, shared cards, notes, attachments and videos from a Feishu group (with Telegram as an optional secondary channel), handled by feishu.py persistent events and downtime backfill, extracted by sources/ and video.py, committed locally to Markdown in KB_ROOT by store.py, with runtime data separated from code and manage.py init/doctor tooling.</desc>
+
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+  </defs>
+
+  <!-- Self-contained Inkstone container: consistent readability on GitHub light & dark -->
+  <rect x="0" y="0" width="1200" height="560" rx="22" fill="#0f1724"/>
+  <rect x="1" y="1" width="1198" height="558" rx="21" fill="none" stroke="#253246" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <g id="header" transform="translate(32 28)">
+    <rect x="0" y="0" width="186" height="28" rx="14" fill="#1c222d" stroke="#5a472a" stroke-width="1.2"/>
+    <circle cx="16" cy="14" r="3.5" fill="#e6b46b"/>
+    <text x="28" y="19" class="mono" font-size="13.5" font-weight="600" fill="#e6b46b">v0.2.0 · Feishu First</text>
+
+    <rect x="820" y="0" width="316" height="28" rx="14" fill="#13262b" stroke="#2d5f63" stroke-width="1.2"/>
+    <text x="978" y="19" text-anchor="middle" class="sans" font-size="13.5" font-weight="500" fill="#7cd4c5">Direct Connection · Original Text, No Rewrites</text>
+
+    <text x="0" y="64" class="sans" font-size="25" font-weight="700" fill="#f3efe6">Feishu on Mobile → Local Markdown Knowledge Base + Auto Git</text>
+  </g>
+
+  <!-- Step 1: Feishu Primary Input -->
+  <g id="stage-input" transform="translate(32 114)">
+    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
+    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#6fd6c8"/>
+
+    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#6fd6c8">01 · PRIMARY INPUT</text>
+    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">Feishu Private Group</text>
+
+    <rect x="18" y="78" width="188" height="24" rx="6" fill="#13282e" stroke="#2a595e" stroke-width="1"/>
+    <text x="28" y="94.5" class="sans" font-size="13" font-weight="500" fill="#89e0d3">Direct access · No proxy</text>
+
+    <g class="sans" font-size="15" fill="#d5dce6">
+      <text x="18" y="132">· Web links &amp; WeChat posts</text>
+      <text x="18" y="160">· Shared cards &amp; rich text</text>
+      <text x="18" y="188">· Plain notes &amp; /note prefix</text>
+      <text x="18" y="216">· Images, files &amp; video URLs</text>
+    </g>
+
+    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
+    <text x="18" y="266" class="sans" font-size="13.5" fill="#8b9bb1">Optional secondary: Telegram</text>
+    <text x="18" y="285" class="mono" font-size="12.5" fill="#6e7f96">tg.py · Auto proxy detection</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <g stroke="#6fd6c8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="299" y1="262" x2="319" y2="262"/>
+    <polyline points="313,256 320,262 313,268"/>
+  </g>
+
+  <!-- Step 2: Ingress & Guard -->
+  <g id="stage-ingress" transform="translate(323 114)">
+    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
+    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#e6b46b"/>
+
+    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#e6b46b">02 · INGRESS &amp; GUARD</text>
+    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">Events + Backfill</text>
+
+    <rect x="18" y="78" width="196" height="24" rx="6" fill="#262119" stroke="#5b4829" stroke-width="1"/>
+    <text x="28" y="94.5" class="mono" font-size="12.5" font-weight="500" fill="#ecc484">im.message.receive_v1</text>
+
+    <g class="sans" font-size="15" fill="#d5dce6">
+      <text x="18" y="132">· Whitelist via /chatid</text>
+      <text x="18" y="160">· Downtime history backfill</text>
+      <text x="18" y="188">· File lock &amp; token refresh</text>
+      <text x="18" y="216">· Boot failure notifications</text>
+    </g>
+
+    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
+    <text x="18" y="266" class="mono" font-size="13" fill="#9fb0c7">feishu.py · inbox.py</text>
+    <text x="18" y="285" class="sans" font-size="13" fill="#6e7f96">channels.py shared routing</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <g stroke="#e6b46b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="590" y1="262" x2="610" y2="262"/>
+    <polyline points="604,256 611,262 604,268"/>
+  </g>
+
+  <!-- Step 3: Content Pipelines -->
+  <g id="stage-process" transform="translate(614 114)">
+    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
+    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#7aa8e8"/>
+
+    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#7aa8e8">03 · EXTRACTION</text>
+    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">Web · Video · Files</text>
+
+    <rect x="18" y="78" width="186" height="24" rx="6" fill="#182336" stroke="#314e75" stroke-width="1"/>
+    <text x="28" y="94.5" class="mono" font-size="12.5" font-weight="500" fill="#9ec2f2">sources/ · video.py</text>
+
+    <g class="sans" font-size="15" fill="#d5dce6">
+      <text x="18" y="132">· Domain-routed extractors</text>
+      <text x="18" y="160">· ego-browser fallback</text>
+      <text x="18" y="188">· Transcripts &amp; keyframes</text>
+      <text x="18" y="216">· Raw files &amp; failure logs</text>
+    </g>
+
+    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
+    <text x="18" y="266" class="mono" font-size="13" fill="#9fb0c7">--extra video · /learn</text>
+    <text x="18" y="285" class="sans" font-size="13" fill="#6e7f96">Inline web · Queued video</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <g stroke="#7aa8e8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="881" y1="262" x2="901" y2="262"/>
+    <polyline points="895,256 902,262 895,268"/>
+  </g>
+
+  <!-- Step 4: Local Markdown KB + Git -->
+  <g id="stage-kb" transform="translate(905 114)">
+    <rect x="0" y="0" width="263" height="298" rx="16" fill="#151f2f" stroke="#2b3d54" stroke-width="1.2"/>
+    <rect x="0" y="0" width="263" height="5" rx="2.5" fill="#7bc993"/>
+
+    <text x="18" y="34" class="mono" font-size="13" font-weight="700" fill="#7bc993">04 · LOCAL ARCHIVE</text>
+    <text x="18" y="64" class="sans" font-size="21" font-weight="700" fill="#f3efe6">Markdown + Git</text>
+
+    <rect x="18" y="78" width="186" height="24" rx="6" fill="#162921" stroke="#2d5f47" stroke-width="1"/>
+    <text x="28" y="94.5" class="mono" font-size="12.5" font-weight="500" fill="#98dfb0">store.py · KB_ROOT</text>
+
+    <g class="mono" font-size="13.5" fill="#d5dce6">
+      <text x="18" y="132"><tspan fill="#98dfb0">001-inbox/</tspan><tspan class="sans" fill="#b7c3d4">  quick notes</tspan></text>
+      <text x="18" y="160"><tspan fill="#98dfb0">002-references/raw/</tspan></text>
+      <text x="18" y="188"><tspan fill="#98dfb0">002-references/files/</tspan></text>
+      <text x="18" y="216"><tspan fill="#e6b46b">failed/</tspan><tspan class="sans" fill="#b7c3d4"> logs · </tspan><tspan fill="#98dfb0">003-notes/</tspan></text>
+    </g>
+
+    <line x1="18" y1="242" x2="245" y2="242" stroke="#253449" stroke-width="1"/>
+    <text x="18" y="266" class="sans" font-size="13.5" fill="#9fb0c7">Dedupe · Atomic write · Commit</text>
+    <text x="18" y="285" class="sans" font-size="13" fill="#6e7f96">Ready for Obsidian / AI tools</text>
+  </g>
+
+  <!-- Bottom Independent Ops & Runtime Data Strip -->
+  <g id="ops-strip" transform="translate(32 434)">
+    <!-- Left: Runtime Data Separation -->
+    <rect x="0" y="0" width="554" height="94" rx="14" fill="#131c2b" stroke="#263449" stroke-width="1.2"/>
+    <text x="20" y="30" class="sans" font-size="16" font-weight="700" fill="#f3efe6">Separated Runtime Data</text>
+    <text x="366" y="30" class="mono" font-size="13" fill="#7cd4c5">runtime_paths.py</text>
+    <text x="20" y="56" class="sans" font-size="14" fill="#b7c3d4">Windows default: <tspan class="mono" fill="#e6b46b">%LOCALAPPDATA%\Inkstone</tspan> (or INKSTONE_DATA_DIR)</text>
+    <text x="20" y="79" class="sans" font-size="13.5" fill="#8b9bb1">Stores <tspan class="mono" fill="#cfd8e3">inbox.log</tspan> &amp; <tspan class="mono" fill="#cfd8e3">feishu_state.json</tspan> outside the code checkout</text>
+
+    <!-- Right: Setup & Doctor -->
+    <rect x="582" y="0" width="554" height="94" rx="14" fill="#131c2b" stroke="#263449" stroke-width="1.2"/>
+    <text x="602" y="30" class="sans" font-size="16" font-weight="700" fill="#f3efe6">One-Step Setup &amp; Diagnostics</text>
+    <text x="852" y="30" class="mono" font-size="13" fill="#e6b46b">setup_cli · doctor · windows</text>
+    <text x="602" y="56" class="mono" font-size="13.5" fill="#98dfb0">manage.py init</text>
+    <text x="752" y="56" class="sans" font-size="13.5" fill="#b7c3d4">Interactive .env wizard, KB template &amp; Git init</text>
+    <text x="602" y="79" class="mono" font-size="13.5" fill="#9ec2f2">manage.py doctor</text>
+    <text x="752" y="79" class="sans" font-size="13.5" fill="#8b9bb1">Read-only config, Feishu &amp; host check (--offline)</text>
+  </g>
+</svg>

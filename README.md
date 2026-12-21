@@ -1,6 +1,6 @@
 **中文** | [English](README.en.md)
 
-![Inkstone 砚台 · 手机发链接 → 本地原文 Markdown → Git 自动存档](assets/readme/hero.webp)
+![Inkstone 砚台 · 手机飞书随手发 → 本地原文 Markdown → Git 自动存档](assets/readme/hero.webp)
 
 从手机发链接给 Telegram 或飞书机器人，Inkstone 会把正文存成 Markdown，提交到电脑上的 Git 仓库，再发回文件名。
 
@@ -119,19 +119,9 @@ uv run inbox.py
 
 ## 一条链接怎么入库
 
-```mermaid
-flowchart LR
-    subgraph IN["收件入口"]
-        TG["Telegram<br/>长轮询"]
-        FS["飞书<br/>长连接 + 群历史"]
-    end
-    IN --> ROUTE["inbox.py<br/>channels.py 分派"]
-    ROUTE --> SRC["sources/<br/>正文与元数据"]
-    ROUTE --> VID["video.py<br/>转录与关键帧"]
-    SRC --> STORE["store.py<br/>去重 · 原子写入"]
-    VID --> STORE
-    STORE --> KB["本地 Markdown<br/>Git 自动提交"]
-```
+![Inkstone v0.2.0 飞书主力架构总览：手机飞书专属群直连 → 长连接与关机补漏 → 正文/视频/附件整理 → 本地 Markdown 知识库与 Git 自动提交](assets/readme/workflow-feishu.svg)
+
+> 完整可交互版见 [交互式架构原理图](docs/architecture.html)（下载后可离线用浏览器打开，支持深浅主题切换、视角聚焦与源码跳转）。
 
 [收件程序](inbox.py)启动已配置的通道。[channels.py](channels.py) 处理链接、前缀和回执。
 网页同步抓取，视频在后台逐条处理。两个入口共用同一个视频队列。
@@ -205,7 +195,7 @@ Inkstone 不带编辑器、图谱、同步服务或自动摘要。用熟悉的�
 - [运行手册](docs/operations.md) · 飞书权限、开机启动、代理切换、配置表、故障排查和私有仓库备份
 - [视频处理](docs/video.md) · 字幕、转写、关键帧与文件大小
 - [维护与开发](docs/operations.md#维护与开发) · 检查知识库、删除误收资料、添加来源和离线测试
-- [早期交互架构图](docs/architecture.html) · 下载后用浏览器打开，可点选节点，仅展示早期 Telegram 路径
+- [交互式架构原理图](docs/architecture.html) · 下载后可离线用浏览器打开，可点选节点与视角，展示 v0.2.0 飞书主力架构与可选 Telegram 通道
 - [更新记录](CHANGELOG.md)
 
 ## 缘起与许可
