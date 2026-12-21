@@ -32,8 +32,9 @@ def _setting(name):
 
 
 def _home():
+    configured = _setting("USERPROFILE" if sys.platform == "win32" else "HOME")
     try:
-        home = Path.home()
+        home = Path(configured) if configured else Path.home()
     except RuntimeError:
         home = None
     if home is None or not home.is_absolute():

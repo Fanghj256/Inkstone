@@ -320,3 +320,39 @@ print('done', flush=True)
                 with self.assertRaisesRegex(ValueError, "绝对路径") as error:
                     paths.data_dir()
                 self.assertNotIn("relative-secret", str(error.exception))
+
+    def test_home_quotes_match_between_process_and_dotenv(self):
+        env = self.root / ".env"
+        profile = self.home / "test user"
+
+        def resolve(source, key, raw):
+            if source == "process":
+                os.environ[key] = raw
+            else:
+                os.environ.pop(key, None)
+                env.write_text(f"{key}={raw}\n", encoding="utf8")
+                inbox.tg.load_env(env)
+            return paths.data_dir()
+
+        for platform, key, suffix in (
+            ("win32", "USERPROFILE", "AppData/Local/Inkstone"),
+            ("linux", "HOME", ".local/share/inkstone"),
+            ("darwin", "HOME", "Library/Application Support/Inkstone"),
+        ):
+            for custom, expected in (("", profile / suffix), ("~/data", profile / "data")):
+                for source in ("process", "dotenv"):
+                    with (
+                        self.subTest(platform=platform, custom=custom, source=source),
+                        patch.object(sys, "platform", platform),
+                        patch.dict(os.environ, INKSTONE_DATA_DIR=custom, LOCALAPPDATA="relative"),
+                    ):
+                        self.assertEqual(resolve(source, key, f'"{profile}"'), expected)
+                        with self.assertRaisesRegex(ValueError, "外引号"):
+                            resolve(source, key, f'{profile}"')
+
+    def test_missing_home_variable_uses_system_home(self):
+        del os.environ["HOME"], os.environ["USERPROFILE"]
+        with patch.object(Path, "home", return_value=self.home) as fallback:
+            os.environ["INKSTONE_DATA_DIR"] = "~/data"
+            self.assertEqual(paths.data_dir(), self.data)
+            fallback.assert_called_once_with()
