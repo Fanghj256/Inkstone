@@ -547,60 +547,147 @@ def _history(chat_id, start_ts, end_ts):
             params["page_token"] = token
 
 
-class _LiveChannel(FeishuChannel):
-    """记录本条消息的路由操作，供轮询按历史顺序回放。"""
+def _set_route(state, slot, chat_id, route):
+    entries = state.setdefault(slot, {})
+    if route:
+        old = entries.get(chat_id)
+        if old and old.get("bound_msg_id") and old.get("command_id") != route.get("command_id"):
+            # 后来的显式命令可以开始新的待续，但不能取消已经在下载或等待重试的消息。
+            saved = state.setdefault("_route_reservations", {}).setdefault(chat_id, {})
+            saved[old["bound_msg_id"]] = old
+        entries[chat_id] = route
+    else:
+        entries.pop(chat_id, None)
+    if not entries:
+        del state[slot]
 
-    def __init__(self, chat_id, mid):
+
+def _route(folder, mid, ms):
+    import channels
+
+    return {"folder": folder, "command_id": mid, "until": ms + channels.RECENT_TTL * 1000}
+
+
+def _bind_route(chat_id, mid, ms, *, live):
+    """轮询只能使用已走到的指令。实时优先使用尚未轮询到的新指令。"""
+    import channels
+
+    with _state_lock:
+        state = _load_state()
+        history = state.get("_backfill_pending", {}).get(chat_id)
+        current = state.get("_live_pending", {}).get(chat_id)
+        # 重试已绑定的消息不受期限或后来指令影响。
+        reserved = state.get("_route_reservations", {}).get(chat_id, {}).get(mid)
+        for route in (reserved, history, current):
+            if route and route.get("bound_msg_id") == mid:
+                return route["folder"] if route["folder"] in channels.ROUTES.values() else None
+        route = (current if live else None) or history
+        if (not route or route.get("bound_msg_id") or ms > route["until"]
+                or route["folder"] not in channels.ROUTES.values()):
+            return None
+        route["bound_msg_id"] = mid
+        _save_state(state)
+        return route["folder"]
+
+
+def _consume_bound(state, chat_id, mid):
+    import channels
+
+    saved = state.get("_route_reservations", {}).get(chat_id, {})
+    if saved.pop(mid, None):
+        _set_route(state, "_route_reservations", chat_id, saved)
+        return True
+    for slot in ("_live_pending", "_backfill_pending"):
+        route = state.get(slot, {}).get(chat_id)
+        if route and route.get("bound_msg_id") == mid:
+            _set_route(state, slot, chat_id, None)
+            source = route.get("command_id") or route.get("source_id")
+            if source:
+                channels.clear_pending(FeishuChannel(), chat_id, source_id=source)
+            return True
+    return False
+
+
+class _LiveChannel(FeishuChannel):
+    """实时与历史的指令可同时存在，绑定时按消息 ID 互斥。"""
+
+    def __init__(self, chat_id, mid, ms):
         self.chat_id = chat_id
         self.mid = mid
-        self.route = None  # None 不变，空字符串消费待续，目录名开启待续
+        self.ms = ms
+        self.route = None
+        self.bound = False
 
     def set_pending(self, folder):
         import channels
 
-        channels.set_pending(FeishuChannel(), self.chat_id, folder, source_id=self.mid)
+        with _state_lock:
+            state = _load_state()
+            history = state.get("_backfill_pending", {}).get(self.chat_id)
+            if history and not history.get("bound_msg_id"):
+                _set_route(state, "_backfill_pending", self.chat_id, None)
+            _set_route(state, "_live_pending", self.chat_id, _route(folder, self.mid, self.ms))
+            _save_state(state)
+            channels.set_pending(FeishuChannel(), self.chat_id, folder, source_id=self.mid)
         self.route = folder
 
     def take_pending(self):
-        import channels
-
         self.route = ""
-        return channels.take_pending(FeishuChannel(), self.chat_id)
+        folder = _bind_route(self.chat_id, self.mid, self.ms, live=True)
+        self.bound = bool(folder)
+        return folder
+
+    def complete(self):
+        if self.bound:
+            with _state_lock:
+                state = _load_state()
+                if _consume_bound(state, self.chat_id, self.mid):
+                    _save_state(state)
 
 
 class _BackfillChannel(FeishuChannel):
-    """按历史消息时间计算期限，仅同步同一条实时指令的消费。"""
+    """指令的开启和消费与游标一起提交，绑定在下载或写入之前单独保存。"""
 
-    def __init__(self, pending):
-        self.pending = pending
-        self.ms = 0
+    def __init__(self, chat_id):
+        self.chat_id = chat_id
 
-    def advance(self, ms):
+    def advance(self, ms, mid=None):
         self.ms = ms
+        self.mid = mid
         self.route = None
-        if self.pending and ms > self.pending["until"]:
-            self.pending = None
+        self.replayed_live = False
 
     def set_pending(self, folder):
-        import channels
-
         self.route = folder
-        self.pending = {"folder": folder, "until": self.ms + channels.RECENT_TTL * 1000}
 
-    def replay(self, mid, route):
-        if route:
-            self.set_pending(route)
-            self.pending["source_id"] = mid
-        elif route == "":
-            self.take_pending()
+    def replay(self, route, live):
+        self.route = route
+        self.replayed_live = live
 
     def take_pending(self):
-        import channels
-
         self.route = ""
-        pending, self.pending = self.pending, None
-        if pending and pending["folder"] in channels.ROUTES.values():
-            return pending["folder"]
+        return _bind_route(self.chat_id, self.mid, self.ms, live=False)
+
+    def checkpoint(self, state):
+        chat_id = self.chat_id
+        pending = state.get("_backfill_pending", {}).get(chat_id)
+        if self.mid and _consume_bound(state, chat_id, self.mid):
+            return
+        if self.route:
+            current = state.get("_live_pending", {}).get(chat_id)
+            saved = state.get("_route_reservations", {}).get(chat_id, {})
+            if any(item.get("command_id") == self.mid for item in saved.values()):
+                return  # 旧指令已绑定给指定消息，不再开放给其他消息。
+            if current and current["command_id"] == self.mid:
+                # 转交时保留下载前已写入的绑定，不重新开放目录。
+                pending = current
+                _set_route(state, "_live_pending", chat_id, None)
+            elif not self.replayed_live or current:
+                pending = _route(self.route, self.mid, self.ms)
+        elif pending and not pending.get("bound_msg_id"):
+            if self.route == "" or self.ms > pending["until"]:
+                pending = None
+        _set_route(state, "_backfill_pending", chat_id, pending)
 
 
 def _recover_message(kb, chat_id, message, channel):
@@ -638,7 +725,7 @@ def _recover_message(kb, chat_id, message, channel):
                 print(f"[feishu] 跳过历史待续指令 /video {mid}")
             else:
                 if folder:
-                    channel.take_pending()  # 新的显式路由取代旧的待续命令。
+                    channel.route = ""  # 新的显式路由取代旧的待续命令。
                 channels.handle_text(kb, channel, chat_id, text, allow_commands=command)
         success = True
     finally:
@@ -652,7 +739,7 @@ def _created_ms(message):
         return -1
 
 
-def _checkpoint(chat_id, ms, ids=(), pending=None):
+def _checkpoint(chat_id, ms, ids=(), channel=None):
     # 顶层秒游标兼容旧文件，额外保存毫秒余数、边界消息和待续命令。
     with _state_lock:
         state = _load_state()
@@ -660,8 +747,7 @@ def _checkpoint(chat_id, ms, ids=(), pending=None):
         if type(current) is int and current * 1000 + state.get("_backfill_ms", {}).get(chat_id, 0) > ms:
             raise RuntimeError("已有更新的补收进度")
         state[chat_id], offset = divmod(ms, 1000)
-        for key, value in (("_backfill_ms", offset), ("_backfill_ids", list(ids)),
-                           ("_backfill_pending", pending)):
+        for key, value in (("_backfill_ms", offset), ("_backfill_ids", list(ids))):
             entries = state.setdefault(key, {})
             if value:
                 entries[chat_id] = value
@@ -669,12 +755,12 @@ def _checkpoint(chat_id, ms, ids=(), pending=None):
                 entries.pop(chat_id, None)
             if not entries:
                 del state[key]
+        if channel:
+            channel.checkpoint(state)
         _save_state(state)
 
 
 def _recover_chat(kb, chat_id, now_ms):
-    import channels
-
     state = _load_state()
     since = state.get(chat_id)
     if type(since) is not int or since <= 0:
@@ -685,7 +771,7 @@ def _recover_chat(kb, chat_id, now_ms):
         return
     messages = _history(chat_id, since, end)
     cursor = since * 1000 + state.get("_backfill_ms", {}).get(chat_id, 0)
-    channel = _BackfillChannel(state.get("_backfill_pending", {}).get(chat_id))
+    channel = _BackfillChannel(chat_id)
     # 旧版 IDs 覆盖起始秒，新版只需保留当前毫秒的完成记录。
     done = OrderedDict.fromkeys(state.get("_backfill_ids", {}).get(chat_id, []))
     previous_ids = set(done)
@@ -697,23 +783,20 @@ def _recover_chat(kb, chat_id, now_ms):
             continue
         if not cursor <= ms < end * 1000 or mid in previous_ids or mid in done:
             continue
-        channel.advance(ms)
-        source_id = (channel.pending or {}).get("source_id")
+        channel.advance(ms, mid)
         try:
             _recover_message(kb, chat_id, message, channel)
         except Exception as exc:
             print(f"[feishu] {chat_id} 消息 {mid} 补收暂停，下次重试：{exc}", flush=True)
             return
-        if source_id and channel.route is not None:
-            channels.clear_pending(FeishuChannel(), chat_id, source_id=source_id)
         if ms != cursor:
             done.clear()
             cursor = ms
         if mid:
             done[mid] = None
-        _checkpoint(chat_id, cursor, done, channel.pending)
+        _checkpoint(chat_id, cursor, done, channel)
     channel.advance(end * 1000)
-    _checkpoint(chat_id, end * 1000, pending=channel.pending)
+    _checkpoint(chat_id, end * 1000, channel=channel)
 
 
 def backfill(kb):
@@ -770,15 +853,16 @@ def _handle_file(kb, chat_id, msg, *, recovery=None, live=None):
                 send_text(chat_id, "没读到附件，请重新发送。")
             return
 
+        channel = recovery or live or FeishuChannel()
+        folder = channels.take_pending(channel, chat_id) or "002-references/files"
         try:
             data = download_resource(msg.message_id, key, kind)
         except _UnavailableResource as exc:
             if not recovery:
-                raise
+                channel.send_text(chat_id, f"⚠️ {exc}")
+                return
             print(f"[feishu] 跳过已删除、无权限或无效的附件 {msg.message_id}：{exc}")
             return
-        channel = recovery or live or FeishuChannel()
-        folder = channels.take_pending(channel, chat_id) or "002-references/files"
         path = store.save_file(kb, name, data, folder)
         store.git_commit(kb, path, f"file: {path.name}")
         channel.send_text(chat_id, f"✅ 文件已存入 {folder}\n{path.name}\n{len(data):,} 字节")
@@ -808,7 +892,7 @@ def _claim_message(mid, owner, *, polling=None):
     with _seen_lock:
         if mid in _seen:
             if polling is not None:
-                polling.replay(mid, _seen[mid])
+                polling.replay(*_seen[mid])
             return False
         if mid in _inflight:
             if polling:
@@ -818,24 +902,27 @@ def _claim_message(mid, owner, *, polling=None):
         return True
 
 
-def _finish_message(mid, owner, success, route=None):
+def _finish_message(mid, owner, success, route=None, *, live=False):
     with _seen_lock:
         if _inflight.get(mid) is not owner:
             return
         del _inflight[mid]
         if success:
-            _seen[mid] = route
+            _seen[mid] = (route, live)
             if len(_seen) > _SEEN_LIMIT:
                 _seen.popitem(last=False)
 
 
 def _run_live(kb, msg, *, owner, from_user):
     success = False
-    live = _LiveChannel(msg.chat_id, msg.message_id)
+    ms = _created_ms({"create_time": getattr(msg, "create_time", None)})
+    live = _LiveChannel(msg.chat_id, msg.message_id, ms if ms >= 0 else int(time.time() * 1000))
     try:
         success = _dispatch(kb, msg, from_user=from_user, live=live) is not False
+        if success:
+            live.complete()
     finally:
-        _finish_message(msg.message_id, owner, success, live.route)
+        _finish_message(msg.message_id, owner, success, live.route, live=True)
 
 
 def _dispatch(kb, msg, *, from_user=False, live=None):

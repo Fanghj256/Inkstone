@@ -289,7 +289,7 @@ class BackfillTest(unittest.TestCase):
     def live(self, item):
         from types import SimpleNamespace
 
-        live = SimpleNamespace(message_id=item["message_id"], chat_id="oc_a",
+        live = SimpleNamespace(message_id=item["message_id"], chat_id="oc_a", create_time=item["create_time"],
                                message_type=item["msg_type"], content=item["body"]["content"])
         owner = object()
         self.assertTrue(feishu._claim_message(live.message_id, owner))
@@ -320,7 +320,11 @@ class BackfillTest(unittest.TestCase):
         self.now.return_value = 25
         image = msg("pic", 21000, "image", image_key="key")
         self.live(image)
-        self.recover([image, msg("later", 22000, "image", image_key="other")])
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"data")
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+        later = msg("later", 22000, "image", image_key="other")
+        self.live(later)
+        self.recover([image, later])
         self.assertEqual(self.download.call_count, 2)
         self.assertTrue((self.kb / "002-references/files/later.jpg").exists())
         self.assertNotIn("_backfill_pending", feishu._load_state())
@@ -360,3 +364,71 @@ class BackfillTest(unittest.TestCase):
         self.send.assert_called_once()
         self.assertEqual(channels.take_pending(feishu.FeishuChannel(), "oc_a"),
                          channels.ROUTES["/video"])
+
+    def test_live_timeout_reserves_route_before_later_live_image(self):
+        prefix = msg("prefix", text="/note")
+        image = msg("pic", 13000, "image", image_key="key")
+        later = msg("later", 14000, "image", image_key="other")
+        self.download.side_effect = [requests.Timeout(), b"later", b"pic"]
+        self.live(prefix)
+        self.live(image)
+        route = feishu._load_state()["_live_pending"]["oc_a"]
+        self.assertEqual((route["command_id"], route["bound_msg_id"]), ("prefix", "pic"))
+        self.live(later)
+        self.assertEqual((self.kb / "002-references/files/later.jpg").read_bytes(), b"later")
+        self.recover([prefix, image, later])
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"pic")
+        self.assertEqual(self.download.call_count, 3)
+        self.assertFalse(channels._pending)
+        for key in ("_live_pending", "_backfill_pending"):
+            self.assertNotIn(key, feishu._load_state())
+
+    def test_history_download_reserves_route_while_live_image_arrives(self):
+        def download(mid, *args):
+            if mid == "pic":
+                self.live(msg("later", 14000, "image", image_key="other"))
+            return mid.encode()
+
+        self.download.side_effect = download
+        self.recover([msg("prefix", text="/note"), msg("pic", 13000, "image", image_key="key")])
+        self.assertEqual((self.kb / "002-references/files/later.jpg").read_bytes(), b"later")
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"pic")
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+
+    def test_new_command_preserves_previous_bound_message_across_restart(self):
+        prefix = msg("prefix", text="/note")
+        image = msg("pic", 13000, "image", image_key="key")
+        newer = msg("newer", 14000, text="/idea")
+        self.download.side_effect = [requests.Timeout(), b"ok"]
+        self.live(prefix)
+        self.live(image)
+        self.live(newer)
+        feishu._seen.clear()
+        channels._pending.clear()
+        self.recover([prefix, image, newer])
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"ok")
+        self.assertNotIn("_route_reservations", feishu._load_state())
+        self.assertEqual(feishu._load_state()["_backfill_pending"]["oc_a"]["command_id"], "newer")
+
+    def test_permanent_error_releases_history_binding_for_live_message(self):
+        self.recover([msg("prefix", text="/note")])
+        self.download.side_effect = [feishu._UnavailableResource("404"), b"ok"]
+        self.live(msg("gone", 21000, "image", image_key="key"))
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+        self.live(msg("later", 22000, "image", image_key="other"))
+        self.assertTrue((self.kb / "002-references/files/later.jpg").exists())
+
+    def test_history_route_is_reserved_during_live_timeout_across_restart(self):
+        self.recover([msg("prefix", text="/note")])
+        image = msg("pic", 21000, "image", image_key="key")
+        self.download.side_effect = [requests.Timeout(), b"later", b"pic"]
+        self.live(image)
+        feishu._seen.clear()
+        channels._pending.clear()
+        later = msg("later", 22000, "image", image_key="other")
+        self.live(later)
+        self.now.return_value = 25
+        self.recover([image, later])
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"pic")
+        self.assertEqual((self.kb / "002-references/files/later.jpg").read_bytes(), b"later")
+        self.assertNotIn("_backfill_pending", feishu._load_state())
