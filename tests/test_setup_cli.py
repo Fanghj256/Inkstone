@@ -239,6 +239,21 @@ class Doctor(Sandbox):
                    INKSTONE_DATA_DIR=self.data / "proxyuser" / "secretpass")
         self.check(0, "***")
 
+    def test_proxy_password_path_separators_and_repr(self):
+        proxy = "http://user:test%2Fpassword@localhost"
+        self.write(PROXY=proxy, INKSTONE_DATA_DIR="test/password")
+        self.check(0, "***")
+        self.assertNotIn("password", "\n".join(self.output))
+        for encoded in ("test%2Fpassword", "test%5Cpassword"):
+            os.environ["PROXY"] = proxy.replace("test%2Fpassword", encoded)
+            for form in (encoded, "test/password", r"test\password", r"test\\password"):
+                with self.subTest(encoded=encoded, form=form):
+                    self.assertEqual(paths.display(form), "***")
+            with self.assertRaises(OSError) as error:
+                with paths.safe_path_errors():
+                    raise OSError(2, "missing", r"C:\test\password")
+            self.assertNotIn("password", str(error.exception))
+
     def test_implicit_single_channel(self):
         base = f"KB_ROOT={self.kb}\nINKSTONE_DATA_DIR={self.data}\n"
         for channel in ("FEISHU_APP_ID=cli\nFEISHU_APP_SECRET=" + SECRET, "TOKEN=" + TOKEN + "\nCHAT_ID=123"):
@@ -377,6 +392,20 @@ class Doctor(Sandbox):
             self.assertEqual(count(f"{option} {script} unrelated.py"), 0)
         self.assertEqual(count(f"-W ignore -X utf8 -- {script}"), 1)
         self.assertEqual(count(f"-m unrelated {script}"), 0)
+
+    def test_python_short_option_clusters(self):
+        script = f'"{self.root / "inbox.py"}"'
+
+        def count(args):
+            return win.instances(self.root, [dict(ProcessId=2, ParentProcessId=1, CommandLine="python " + args)])
+
+        for option in ("-IW", "-uX", "-IQ", "-Ic", "-Im", "-Icmodule", "-Immodule"):
+            with self.subTest(option=option):
+                self.assertEqual(count(f"{option} {script} unrelated.py"), 0)
+        for options in ("-IW ignore", "-uX utf8", "-IWignore", "-uXdev", "-Iu --"):
+            with self.subTest(options=options):
+                self.assertEqual(count(f"{options} {script}"), 1)
+        self.assertEqual(win._python_script(["--", "-Im"]), "-Im")
 
     def test_startup_requires_real_target(self):
         root = r"C:\my project"

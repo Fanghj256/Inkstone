@@ -46,12 +46,22 @@ def _python_script(args):
     for arg in options:
         if arg == "--":
             return next(options, "")
-        if arg in ("-W", "-X", "-Q", "--check-hash-based-pycs"):
-            next(options, None)
-        elif arg == "-" or arg.startswith(("-m", "-c")):
+        if arg == "-":
             return ""
-        elif not arg.startswith("-"):
+        if not arg.startswith("-"):
             return arg
+        if arg.startswith("--"):
+            if arg == "--check-hash-based-pycs":
+                next(options, None)
+            continue
+        for index, option in enumerate(arg[1:], start=1):
+            if option in "cm":
+                return ""
+            if option in "WXQ":
+                # 余下字符是选项参数，只有簇末的带参选项才占用下一项。
+                if index == len(arg) - 1:
+                    next(options, None)
+                break
     return ""
 
 

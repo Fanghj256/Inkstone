@@ -81,8 +81,13 @@ def display(value, extra_secrets=()):
     text = str(value)
     secrets = set(sensitive_values(os.environ))
     secrets.update(extra_secrets)
-    for secret in sorted(filter(None, secrets), key=len, reverse=True):
-        text = text.replace(repr(secret)[1:-1], "***").replace(secret, "***")
+    variants = set()
+    for secret in filter(None, secrets):
+        # 路径解析可能统一分隔符，OSError 又会用 repr 显示文件名。
+        for form in (secret, secret.replace("/", "\\"), secret.replace("\\", "/")):
+            variants.update((form, repr(form)[1:-1], form.replace("\\", "\\\\")))
+    for variant in sorted(variants, key=len, reverse=True):
+        text = text.replace(variant, "***")
     return text
 
 
