@@ -52,9 +52,13 @@ The receipt confirms the file was written. The commit can fail independently, so
 These commands use PowerShell on Windows, Python 3.11+, Git and [uv](https://docs.astral.sh/uv/).
 Make sure Git has your name and email configured. A [pip setup](docs/operations.en.md#install-with-pip) works too.
 
+### New to Windows + Feishu? Follow the step-by-step guide
+
+No company admin is required: see the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide) and import the [Feishu permissions JSON](docs/feishu-permissions.json) in one click.
+
 ### Already have a Feishu app? Use the setup wizard
 
-From the Inkstone checkout, run these commands. To create an app, see [Feishu setup](docs/operations.en.md#feishu-setup).
+From the Inkstone checkout, run these commands. To create an app, see the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide) or [Feishu setup](docs/operations.en.md#feishu-setup).
 
 ```powershell
 uv run python manage.py init
@@ -103,7 +107,7 @@ This checks the local write and Git setup without bot credentials.
 Set `PROXY` to a working HTTP proxy URL. Leaving it blank makes Inkstone wait for a local proxy.
 Leave `CHAT_ID` empty for the first run.
 
-**Feishu** · Follow the [Feishu setup guide](docs/operations.en.md#feishu-setup) to create a custom app.
+**Feishu** · Follow the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide, with [one-click permissions JSON](docs/feishu-permissions.json)) or the [Feishu setup guide](docs/operations.en.md#feishu-setup) to create a custom app.
 Uncomment and set `FEISHU_APP_ID` and `FEISHU_APP_SECRET`.
 For Feishu alone, leave `TOKEN` and `PROXY` blank. You can also run both channels together.
 
@@ -208,6 +212,7 @@ See the [setup, measurements and caveats](docs/sag-layer.en.md).
 
 ## Further reading
 
+- [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) · Personal free team setup on Windows in 3–5 minutes (Chinese step-by-step guide, with [Feishu permissions JSON](docs/feishu-permissions.json))
 - [Operations guide](docs/operations.en.md) · Feishu permissions, startup, proxy changes, configuration, troubleshooting and private backups
 - [Video processing](docs/video.en.md) · Captions, transcription, frame selection and file sizes
 - [Maintenance and development](docs/operations.en.md#maintenance-and-development) · Archive checks, recorded deletions, new sources and offline tests

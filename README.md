@@ -48,9 +48,13 @@ add: [GitHub] uiverse-io/galaxy
 下面用 Windows PowerShell、Python 3.11+、Git 和 [uv](https://docs.astral.sh/uv/)。
 先确认 Git 已配置提交人姓名和邮箱。也可以[用 pip 安装](docs/operations.md#用-pip-安装)。
 
+### 零基础用 Windows + 飞书？先看保姆教程
+
+没有公司管理员也能 3～5 分钟跑通：直接看 [Windows + 飞书“1 人免费团队”保姆教程](docs/feishu-windows-quickstart.md)（附 [一键导入权限清单](docs/feishu-permissions.json)）。
+
 ### 已有飞书应用？用向导快速配置
 
-下载代码并进入 Inkstone 目录后，运行下面两条命令。还没有应用可以先看[飞书配置](docs/operations.md#飞书配置)。
+下载代码并进入 Inkstone 目录后，运行下面两条命令。还没有应用可看 [Windows + 飞书保姆教程](docs/feishu-windows-quickstart.md) 或 [飞书配置](docs/operations.md#飞书配置)。
 
 ```powershell
 uv run python manage.py init
@@ -99,7 +103,7 @@ git -C D:\my-kb log -1 --stat
 `PROXY` 填本机可用的 HTTP 代理地址，留空时程序会等待本地代理。
 第一次先留空 `CHAT_ID`。
 
-**飞书** · 按[飞书配置](docs/operations.md#飞书配置)创建自建应用，取消 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 两行的注释并填值。
+**飞书** · 按 [Windows + 飞书保姆教程](docs/feishu-windows-quickstart.md)（附 [一键导入权限清单](docs/feishu-permissions.json)）或 [飞书配置](docs/operations.md#飞书配置)创建自建应用，取消 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 两行的注释并填值。
 只用飞书时，`TOKEN` 和 `PROXY` 都可留空。两个通道也可以同时开。
 
 ```powershell
@@ -197,6 +201,7 @@ Inkstone 不带编辑器、图谱、同步服务或自动摘要。用熟悉的�
 
 ## 进一步阅读
 
+- [Windows + 飞书保姆教程](docs/feishu-windows-quickstart.md) · 个人 1 人免费团队零基础 3～5 分钟上手（附 [一键导入权限清单](docs/feishu-permissions.json)）
 - [运行手册](docs/operations.md) · 飞书权限、开机启动、代理切换、配置表、故障排查和私有仓库备份
 - [视频处理](docs/video.md) · 字幕、转写、关键帧与文件大小
 - [维护与开发](docs/operations.md#维护与开发) · 检查知识库、删除误收资料、添加来源和离线测试
