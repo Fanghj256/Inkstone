@@ -285,3 +285,78 @@ class BackfillTest(unittest.TestCase):
         self.recover([item])
         self.assertIn("text", feishu._seen)
         self.assertEqual(len(list(self.kb.rglob("*.md"))), 1)
+
+    def live(self, item):
+        from types import SimpleNamespace
+
+        live = SimpleNamespace(message_id=item["message_id"], chat_id="oc_a",
+                               message_type=item["msg_type"], content=item["body"]["content"])
+        owner = object()
+        self.assertTrue(feishu._claim_message(live.message_id, owner))
+        feishu._run_live(self.kb, live, owner=owner, from_user=True)
+
+    def test_live_note_then_timed_out_image_recovered_in_notes(self):
+        prefix = msg("prefix", text="/note")
+        image = msg("pic", 13000, "image", image_key="key")
+        self.download.side_effect = [requests.Timeout(), b"ok"]
+        self.live(prefix)
+        self.live(image)
+        self.assertTrue(channels._pending)
+        self.assertNotIn("pic", feishu._seen)
+        self.recover([prefix, image])
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"ok")
+        self.assertFalse(channels._pending)
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+
+    def test_recovery_does_not_clear_newer_live_command(self):
+        prefix = msg("prefix", text="/note")
+        self.live(prefix)
+        self.live(msg("newer", 19000, text="/note"))
+        self.recover([prefix, msg("pic", 13000, "image", image_key="key")])
+        self.assertEqual(channels.take_pending(feishu.FeishuChannel(), "oc_a"), "003-notes")
+
+    def test_live_image_consumes_historical_route_during_replay(self):
+        self.recover([msg("prefix", text="/note")])
+        self.now.return_value = 25
+        image = msg("pic", 21000, "image", image_key="key")
+        self.live(image)
+        self.recover([image, msg("later", 22000, "image", image_key="other")])
+        self.assertEqual(self.download.call_count, 2)
+        self.assertTrue((self.kb / "002-references/files/later.jpg").exists())
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+
+    def test_note_checkpoint_failure_replays_route_in_same_process(self):
+        items = [msg("prefix", text="/note"), msg("pic", 13000, "image", image_key="key")]
+        with patch.object(feishu, "_save_state", side_effect=OSError("disk full")):
+            self.assertEqual(self.recover(items), {"oc_a": 10})
+        self.assertIn("prefix", feishu._seen)
+        self.download.assert_not_called()
+        self.send.reset_mock()
+        with patch.object(feishu, "_save_state", wraps=feishu._save_state) as save:
+            self.assertEqual(self.recover(items), {"oc_a": 20})
+        checkpoint = save.call_args_list[0].args[0]
+        self.assertEqual(checkpoint["_backfill_pending"]["oc_a"]["folder"], "003-notes")
+        self.assertEqual(checkpoint["_backfill_ids"]["oc_a"], ["prefix"])
+        self.assertTrue((self.kb / "003-notes/pic.jpg").exists())
+        self.send.assert_called_once()
+
+    def test_boundary_ids_outlive_memory_eviction(self):
+        items = [msg("one"), msg("two"), msg("three"), msg("pic", kind="image", image_key="key")]
+        self.download.side_effect = [requests.Timeout(), b"ok"]
+        with patch.object(feishu, "_SEEN_LIMIT", 2):
+            state = self.recover(items)
+            self.assertEqual(list(feishu._seen), ["two", "three"])
+            self.assertEqual(state["_backfill_ids"]["oc_a"], ["one", "two", "three"])
+            feishu._seen.clear()
+            self.assertEqual(self.recover(items), {"oc_a": 20})
+        self.assertEqual(len(list(self.kb.rglob("*.md"))), 3)
+        self.assertTrue((self.kb / "002-references/files/pic.jpg").exists())
+
+    def test_history_video_silent_and_live_video_still_interactive(self):
+        self.assertEqual(self.recover([msg("historical", text="/video")]), {"oc_a": 20})
+        self.send.assert_not_called()
+        self.assertFalse(channels._pending)
+        self.live(msg("fresh", 21000, text="/video"))
+        self.send.assert_called_once()
+        self.assertEqual(channels.take_pending(feishu.FeishuChannel(), "oc_a"),
+                         channels.ROUTES["/video"])

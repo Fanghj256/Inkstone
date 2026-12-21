@@ -35,7 +35,7 @@ ROUTE_TARGETS = (
 
 RECENT_TTL = 30 * 60
 
-_pending = {}          # (channel, chat_id) -> (folder, expires_at)
+_pending = {}          # (channel, chat_id) -> (folder, expires_at, source_id)
 _pending_lock = threading.Lock()
 
 _video_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="video")
@@ -56,11 +56,11 @@ def _key(channel, chat_id):
     return (getattr(channel, "name", str(channel)), str(chat_id))
 
 
-def set_pending(channel, chat_id, folder):
+def set_pending(channel, chat_id, folder, *, source_id=None):
     if hasattr(channel, "set_pending"):
         return channel.set_pending(folder)
     with _pending_lock:
-        _pending[_key(channel, chat_id)] = (folder, time.time() + RECENT_TTL)
+        _pending[_key(channel, chat_id)] = (folder, time.time() + RECENT_TTL, source_id)
 
 
 def take_pending(channel, chat_id):
@@ -70,13 +70,17 @@ def take_pending(channel, chat_id):
         item = _pending.pop(_key(channel, chat_id), None)
     if not item:
         return None
-    folder, expires = item
+    folder, expires, _ = item
     return folder if time.time() <= expires else None
 
 
-def clear_pending(channel, chat_id):
+def clear_pending(channel, chat_id, *, source_id=None):
+    """补收只能清掉对应实时指令，不能覆盖后来设置的目录。"""
     with _pending_lock:
-        _pending.pop(_key(channel, chat_id), None)
+        key = _key(channel, chat_id)
+        item = _pending.get(key)
+        if item and (source_id is None or item[2] == source_id):
+            del _pending[key]
 
 
 def split_prefix(text):

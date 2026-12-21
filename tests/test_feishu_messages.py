@@ -141,7 +141,7 @@ class FeishuMessageTest(unittest.TestCase):
             msg = message(kind, {"text": "附件", "url": VIDEO})
             with self.subTest(kind=kind), patch.object(feishu, "_handle_file") as handle:
                 feishu._dispatch(self.kb, msg)
-                handle.assert_called_once_with(self.kb, "chat", msg)
+                handle.assert_called_once_with(self.kb, "chat", msg, live=None)
 
     def test_malformed_or_empty(self):
         with patch.object(feishu, "_handle") as handle:

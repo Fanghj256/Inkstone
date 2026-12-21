@@ -547,8 +547,29 @@ def _history(chat_id, start_ts, end_ts):
             params["page_token"] = token
 
 
+class _LiveChannel(FeishuChannel):
+    """记录本条消息的路由操作，供轮询按历史顺序回放。"""
+
+    def __init__(self, chat_id, mid):
+        self.chat_id = chat_id
+        self.mid = mid
+        self.route = None  # None 不变，空字符串消费待续，目录名开启待续
+
+    def set_pending(self, folder):
+        import channels
+
+        channels.set_pending(FeishuChannel(), self.chat_id, folder, source_id=self.mid)
+        self.route = folder
+
+    def take_pending(self):
+        import channels
+
+        self.route = ""
+        return channels.take_pending(FeishuChannel(), self.chat_id)
+
+
 class _BackfillChannel(FeishuChannel):
-    """按历史消息时间计算待续期限，不碰实时会话的 pending。"""
+    """按历史消息时间计算期限，仅同步同一条实时指令的消费。"""
 
     def __init__(self, pending):
         self.pending = pending
@@ -556,17 +577,27 @@ class _BackfillChannel(FeishuChannel):
 
     def advance(self, ms):
         self.ms = ms
+        self.route = None
         if self.pending and ms > self.pending["until"]:
             self.pending = None
 
     def set_pending(self, folder):
         import channels
 
+        self.route = folder
         self.pending = {"folder": folder, "until": self.ms + channels.RECENT_TTL * 1000}
+
+    def replay(self, mid, route):
+        if route:
+            self.set_pending(route)
+            self.pending["source_id"] = mid
+        elif route == "":
+            self.take_pending()
 
     def take_pending(self):
         import channels
 
+        self.route = ""
         pending, self.pending = self.pending, None
         if pending and pending["folder"] in channels.ROUTES.values():
             return pending["folder"]
@@ -595,19 +626,23 @@ def _recover_message(kb, chat_id, message, channel):
             return
 
     owner = object()
-    if not _claim_message(mid, owner, polling=True):
+    if not _claim_message(mid, owner, polling=channel):
         return
     success = False
     try:
         if kind in ("image", "file"):
             _handle_file(kb, chat_id, msg, recovery=channel)
         else:
-            if command and channels.split_prefix(text)[0]:
-                channel.pending = None  # 新的显式路由取代旧的待续命令。
-            channels.handle_text(kb, channel, chat_id, text, allow_commands=command)
+            folder, body = channels.split_prefix(text) if command else (None, text)
+            if folder == channels.ROUTES["/video"] and not body:
+                print(f"[feishu] 跳过历史待续指令 /video {mid}")
+            else:
+                if folder:
+                    channel.take_pending()  # 新的显式路由取代旧的待续命令。
+                channels.handle_text(kb, channel, chat_id, text, allow_commands=command)
         success = True
     finally:
-        _finish_message(mid, owner, success)
+        _finish_message(mid, owner, success, channel.route)
 
 
 def _created_ms(message):
@@ -638,6 +673,8 @@ def _checkpoint(chat_id, ms, ids=(), pending=None):
 
 
 def _recover_chat(kb, chat_id, now_ms):
+    import channels
+
     state = _load_state()
     since = state.get(chat_id)
     if type(since) is not int or since <= 0:
@@ -661,18 +698,19 @@ def _recover_chat(kb, chat_id, now_ms):
         if not cursor <= ms < end * 1000 or mid in previous_ids or mid in done:
             continue
         channel.advance(ms)
+        source_id = (channel.pending or {}).get("source_id")
         try:
             _recover_message(kb, chat_id, message, channel)
         except Exception as exc:
             print(f"[feishu] {chat_id} 消息 {mid} 补收暂停，下次重试：{exc}", flush=True)
             return
+        if source_id and channel.route is not None:
+            channels.clear_pending(FeishuChannel(), chat_id, source_id=source_id)
         if ms != cursor:
             done.clear()
             cursor = ms
         if mid:
             done[mid] = None
-            if len(done) > _SEEN_LIMIT:
-                done.popitem(last=False)
         _checkpoint(chat_id, cursor, done, channel.pending)
     channel.advance(end * 1000)
     _checkpoint(chat_id, end * 1000, pending=channel.pending)
@@ -702,7 +740,7 @@ def download_resource(message_id, file_key, kind="file"):
     )
 
 
-def _handle_file(kb, chat_id, msg, *, recovery=None):
+def _handle_file(kb, chat_id, msg, *, recovery=None, live=None):
     import channels
     import store
 
@@ -739,7 +777,7 @@ def _handle_file(kb, chat_id, msg, *, recovery=None):
                 raise
             print(f"[feishu] 跳过已删除、无权限或无效的附件 {msg.message_id}：{exc}")
             return
-        channel = recovery or FeishuChannel()
+        channel = recovery or live or FeishuChannel()
         folder = channels.take_pending(channel, chat_id) or "002-references/files"
         path = store.save_file(kb, name, data, folder)
         store.git_commit(kb, path, f"file: {path.name}")
@@ -752,12 +790,12 @@ def _handle_file(kb, chat_id, msg, *, recovery=None):
         return False
 
 
-def _handle(kb, chat_id, text, *, allow_commands):
+def _handle(kb, chat_id, text, *, allow_commands, live=None):
     import channels
 
     print(f"[feishu] 收到 {chat_id}: {text[:40]}", flush=True)
     try:
-        channels.handle_text(kb, FeishuChannel(), chat_id, text, allow_commands=allow_commands)
+        channels.handle_text(kb, live or FeishuChannel(), chat_id, text, allow_commands=allow_commands)
     except Exception as exc:  # noqa: BLE001
         try:
             send_text(chat_id, f"⚠️ 处理失败：{exc}"[:3000])
@@ -766,9 +804,11 @@ def _handle(kb, chat_id, text, *, allow_commands):
         return False
 
 
-def _claim_message(mid, owner, *, polling=False):
+def _claim_message(mid, owner, *, polling=None):
     with _seen_lock:
         if mid in _seen:
+            if polling is not None:
+                polling.replay(mid, _seen[mid])
             return False
         if mid in _inflight:
             if polling:
@@ -778,31 +818,32 @@ def _claim_message(mid, owner, *, polling=False):
         return True
 
 
-def _finish_message(mid, owner, success):
+def _finish_message(mid, owner, success, route=None):
     with _seen_lock:
         if _inflight.get(mid) is not owner:
             return
         del _inflight[mid]
         if success:
-            _seen[mid] = None
+            _seen[mid] = route
             if len(_seen) > _SEEN_LIMIT:
                 _seen.popitem(last=False)
 
 
 def _run_live(kb, msg, *, owner, from_user):
     success = False
+    live = _LiveChannel(msg.chat_id, msg.message_id)
     try:
-        success = _dispatch(kb, msg, from_user=from_user) is not False
+        success = _dispatch(kb, msg, from_user=from_user, live=live) is not False
     finally:
-        _finish_message(msg.message_id, owner, success)
+        _finish_message(msg.message_id, owner, success, live.route)
 
 
-def _dispatch(kb, msg, *, from_user=False):
+def _dispatch(kb, msg, *, from_user=False, live=None):
     if not _chat_allowed(getattr(msg, "chat_id", None)):
         return
     kind = getattr(msg, "message_type", None)
     if kind in _MEDIA_TYPES:
-        result = _handle_file(kb, msg.chat_id, msg)
+        result = _handle_file(kb, msg.chat_id, msg, live=live)
         if result and from_user:
             _confirm_user_chat(msg.chat_id)
         return result
@@ -820,7 +861,7 @@ def _dispatch(kb, msg, *, from_user=False):
             print(f"[feishu] 会话 ID 发送失败：{exc}", flush=True)
         return
     if text:
-        return _handle(kb, msg.chat_id, text, allow_commands=command)
+        return _handle(kb, msg.chat_id, text, allow_commands=command, live=live)
     elif kind != "text":
         hint = ("没读到文字或链接。如果是图片，请直接发图片。" if kind == "post"
                 else "没读到这条消息的内容，请复制链接或文字发给我。")
