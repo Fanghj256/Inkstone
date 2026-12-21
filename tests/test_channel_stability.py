@@ -199,14 +199,53 @@ class FeishuTokenTest(unittest.TestCase):
                 feishu._history("chat", 0, 1)
         self.session.post.assert_called_once()
 
+    def test_download_preserves_business_json(self):
+        for raw in (
+            b'{"code": 42, "city": "Paris"}',
+            b'{"code": 99991665, "msg": "expired", "city": "Paris"}',
+            b'{"code": 99991665}',
+            b'{"code": 42, "msg": 1, "error": "text"}',
+            b'{"code": true, "msg": "ok"}',
+            b'{"code": 0, "error": {}}',
+        ):
+            with self.subTest(raw=raw):
+                item = response()
+                item._content = raw
+                self.session.get.return_value = item
+                self.assertEqual(feishu.download_resource("mid", "key"), raw)
+        self.session.post.assert_not_called()
+
+    def test_download_inline_token_error_retries(self):
+        expired = response(99991665, msg="expired")
+        expired.headers["Content-Disposition"] = 'inline; filename="attachment.json"'
+        self.session.get.side_effect = [expired, response()]
+        self.session.post.return_value = response(tenant_access_token="new")
+        self.assertEqual(feishu.download_resource("mid", "key"), response().content)
+        self.session.post.assert_called_once()
+        self.assertEqual(self.session.get.call_count, 2)
+
+    def test_download_bom_without_type_retries_only_token_errors(self):
+        expired = response(99991665, msg="expired", data={})
+        denied = response(99991672, error={"log_id": "test"})
+        for item in (expired, denied):
+            item.headers.clear()
+            item._content = b"\xef\xbb\xbf \r\n\t" + item.content
+        self.session.get.side_effect = [expired, response(), denied]
+        self.session.post.return_value = response(tenant_access_token="new")
+        self.assertEqual(feishu.download_resource("mid", "key"), response().content)
+        with self.assertRaisesRegex(RuntimeError, "99991672"):
+            feishu.download_resource("mid", "key")
+        self.session.post.assert_called_once()
+        self.assertEqual(self.session.get.call_count, 3)
+
     def test_download_retries_and_preserves_attachment(self):
-        attachment = response(99991663)
-        attachment.headers["Content-Disposition"] = "attachment"
-        self.session.get.side_effect = [response(99991665), attachment]
+        attachment = response(99991663, msg="expired")
+        attachment.headers["Content-Disposition"] = 'Attachment; filename="sample.json"'
+        self.session.get.side_effect = [response(99991665, msg="expired"), attachment]
         self.session.post.return_value = response(tenant_access_token="new")
         self.assertEqual(feishu.download_resource("mid", "key"), attachment.content)
         self.session.post.assert_called_once()
-        self.session.get.side_effect = [response(status=401), response(99991665)]
+        self.session.get.side_effect = [response(status=401), response(99991665, msg="expired")]
         with self.assertRaisesRegex(RuntimeError, "下载失败"):
             feishu.download_resource("mid", "key", "image")
         self.assertEqual(self.session.get.call_count, 4)

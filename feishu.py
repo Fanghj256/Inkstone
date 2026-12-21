@@ -96,16 +96,24 @@ def _token_snapshot(*, force=False, stale_generation=None):
 def _download_error(response):
     """网关可能遗漏 JSON 类型。仅对小响应猜测类型，明确的附件保持原样。"""
     raw = response.content
-    if response.status_code == 200 and response.headers.get("Content-Disposition"):
+    disposition = response.headers.get("Content-Disposition", "").partition(";")[0].strip()
+    if response.status_code == 200 and disposition.lower() == "attachment":
         return None
     declared_json = "json" in response.headers.get("Content-Type", "").lower()
-    if not declared_json and (len(raw) > 64 * 1024 or not raw.lstrip().startswith(b"{")):
+    if not declared_json and len(raw) > 64 * 1024:
+        return None
+    raw = raw.removeprefix(b"\xef\xbb\xbf").lstrip()
+    if not raw.startswith(b"{"):
         return None
     try:
-        body = json.loads(raw.decode("utf-8-sig"))
+        body = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
         return None
-    code = body.get("code") if isinstance(body, dict) else None
+    if not isinstance(body, dict) or body.keys() - {"code", "msg", "error", "data"}:
+        return None
+    if not isinstance(body.get("msg"), str) and not isinstance(body.get("error"), dict):
+        return None
+    code = body.get("code")
     return code if type(code) is int and code else None
 
 
