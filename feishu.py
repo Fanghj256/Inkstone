@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 import requests
@@ -16,8 +17,11 @@ import requests
 from store import atomic_write_text
 
 BASE = "https://open.feishu.cn/open-apis"
-_seen = set()
+_SEEN_LIMIT = 2000
+_seen = OrderedDict()
 _seen_lock = threading.Lock()
+_TOKEN_ERRORS = {99991661, 99991663, 99991664, 99991668, 99991671}
+_token_lock = threading.Lock()
 _token = {"value": "", "expires_at": 0.0}
 
 
@@ -54,30 +58,73 @@ def _credentials():
     return app_id, app_secret
 
 
-def tenant_token(force=False):
-    """tenant_access_token 有效期 2 小时，缓存起来，提前 5 分钟换。"""
-    if not force and _token["value"] and time.time() < _token["expires_at"]:
-        return _token["value"]
+def tenant_token(force=False, *, stale_token=None):
+    """同一个旧凭证只刷新一次，等待锁的线程直接复用新凭证。"""
+    with _token_lock:
+        current = _token["value"]
+        if current and time.time() < _token["expires_at"]:
+            if not force or (stale_token is not None and current != stale_token):
+                return current
 
-    app_id, app_secret = _credentials()
-    r = _session().post(
-        f"{BASE}/auth/v3/tenant_access_token/internal",
-        json={"app_id": app_id, "app_secret": app_secret}, timeout=30,
-    )
-    data = r.json()
-    if data.get("code") != 0:
-        raise RuntimeError(f"飞书鉴权失败：{data.get('code')} {data.get('msg')}")
+        app_id, app_secret = _credentials()
+        r = _session().post(
+            f"{BASE}/auth/v3/tenant_access_token/internal",
+            json={"app_id": app_id, "app_secret": app_secret}, timeout=30,
+        )
+        r.raise_for_status()
+        data = r.json()
+        value = _string(data.get("tenant_access_token")).strip()
+        ttl = data.get("expire", 7200)
+        if data.get("code") != 0 or not value or type(ttl) is not int or ttl <= 0:
+            raise RuntimeError(f"飞书鉴权失败：{data.get('code')} {data.get('msg')}")
 
-    _token["value"] = data["tenant_access_token"]
-    _token["expires_at"] = time.time() + max(60, data.get("expire", 7200) - 300)
-    return _token["value"]
+        expires_at = time.time() + max(ttl / 2, ttl - 300)
+        _token.update(value=value, expires_at=expires_at)
+        return value
+
+
+def _api(request, url, *, download=False, check_status=False, **kwargs):
+    """仅鉴权失败时重放一次。下载成功时直接返回原始字节。"""
+    token = tenant_token()
+    for attempt in range(2):
+        if attempt:
+            token = tenant_token(force=True, stale_token=token)
+            if "files" in kwargs:
+                kwargs["files"]["file"][1].seek(0)
+        response = request(url, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+        if response.status_code == 401 and not attempt:
+            continue
+
+        # 正常附件（包括用户上传的 JSON 文件）不当成 API 错误解析。
+        if download and response.status_code == 200 and (
+            response.headers.get("Content-Disposition")
+            or "json" not in response.headers.get("Content-Type", "").lower()
+        ):
+            return response.content
+        try:
+            body = response.json()
+        except ValueError:
+            if not download:
+                response.raise_for_status()
+                raise
+            body = None
+        code = body.get("code") if isinstance(body, dict) else None
+        if not attempt and isinstance(code, int) and code in _TOKEN_ERRORS:
+            continue
+        if download:
+            if response.status_code != 200 or code:
+                raise RuntimeError(f"下载失败 {response.status_code}: {response.text[:200]}")
+            return response.content
+        if check_status:
+            response.raise_for_status()
+        return body
 
 
 def send_text(chat_id, text):
-    r = _session().post(
+    data = _api(
+        _session().post,
         f"{BASE}/im/v1/messages",
         params={"receive_id_type": "chat_id"},
-        headers={"Authorization": f"Bearer {tenant_token()}"},
         json={
             "receive_id": chat_id,
             "msg_type": "text",
@@ -85,7 +132,6 @@ def send_text(chat_id, text):
         },
         timeout=30,
     )
-    data = r.json()
     if data.get("code") != 0:
         print(f"[feishu] 发送失败 {data.get('code')} {data.get('msg')}")
     return data
@@ -95,14 +141,13 @@ def _upload_file(path):
     """先传到飞书换 file_key，再发一条文件消息。"""
     path = Path(path)
     with path.open("rb") as handle:
-        r = _session().post(
+        data = _api(
+            _session().post,
             f"{BASE}/im/v1/files",
-            headers={"Authorization": f"Bearer {tenant_token()}"},
             data={"file_type": "stream", "file_name": path.name},
             files={"file": (path.name, handle)},
             timeout=300,
         )
-    data = r.json()
     if data.get("code") != 0:
         raise RuntimeError(f"飞书上传失败：{data.get('code')} {data.get('msg')}")
     return data["data"]["file_key"]
@@ -110,10 +155,10 @@ def _upload_file(path):
 
 def send_file(chat_id, path, caption=""):
     key = _upload_file(path)
-    r = _session().post(
+    data = _api(
+        _session().post,
         f"{BASE}/im/v1/messages",
         params={"receive_id_type": "chat_id"},
-        headers={"Authorization": f"Bearer {tenant_token()}"},
         json={
             "receive_id": chat_id,
             "msg_type": "file",
@@ -121,7 +166,6 @@ def send_file(chat_id, path, caption=""):
         },
         timeout=60,
     )
-    data = r.json()
     if data.get("code") != 0:
         raise RuntimeError(f"飞书发送文件失败：{data.get('code')} {data.get('msg')}")
     # 飞书的文件消息不能带 caption，单独补一条说明
@@ -413,10 +457,9 @@ def _list_chats():
         params = {"page_size": 50}
         if page:
             params["page_token"] = page
-        r = _session().get(
-            f"{BASE}/im/v1/chats", params=params,
-            headers={"Authorization": f"Bearer {tenant_token()}"}, timeout=30,
-        ).json()
+        r = _api(_session().get, f"{BASE}/im/v1/chats", params=params, timeout=30)
+        if r.get("code") != 0:
+            raise RuntimeError(f"拉群列表失败 {r.get('code')} {r.get('msg')}")
         data = r.get("data") or {}
         items.extend(data.get("items") or [])
         page = data.get("page_token")
@@ -437,12 +480,10 @@ def _history(chat_id, start_ts, end_ts):
     messages, seen_tokens = [], set()
     with _session() as session:
         while True:
-            response = session.get(
-                f"{BASE}/im/v1/messages", params=dict(params),
-                headers={"Authorization": f"Bearer {tenant_token()}"}, timeout=30,
+            body = _api(
+                session.get, f"{BASE}/im/v1/messages", params=dict(params),
+                check_status=True, timeout=30,
             )
-            response.raise_for_status()
-            body = response.json()
             if body.get("code") != 0:
                 raise RuntimeError(f"拉历史失败 {body.get('code')} {body.get('msg')}")
             data = body.get("data") or {}
@@ -516,15 +557,12 @@ def backfill(kb):
 
 def download_resource(message_id, file_key, kind="file"):
     """下载消息里的文件或图片。"""
-    r = _session().get(
+    return _api(
+        _session().get,
         f"{BASE}/im/v1/messages/{message_id}/resources/{file_key}",
         params={"type": kind},
-        headers={"Authorization": f"Bearer {tenant_token()}"},
-        timeout=180,
+        download=True, timeout=180,
     )
-    if r.status_code != 200:
-        raise RuntimeError(f"下载失败 {r.status_code}: {r.text[:200]}")
-    return r.content
 
 
 def _handle_file(kb, chat_id, msg):
@@ -581,9 +619,9 @@ def _claim_message(mid):
     with _seen_lock:
         if mid in _seen:
             return False
-        if len(_seen) >= 2000:
-            _seen.clear()
-        _seen.add(mid)
+        _seen[mid] = None
+        if len(_seen) > _SEEN_LIMIT:
+            _seen.popitem(last=False)
         return True
 
 

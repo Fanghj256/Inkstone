@@ -231,16 +231,60 @@ def handle_message(msg, kb):
     return None
 
 
+class _TelegramBackoff:
+    def __init__(self):
+        self.delay = 0
+        self.kind = None
+        self.next_report = 0
+        self.silent = 0
+
+    def failed(self, exc):
+        if isinstance(exc, ConnectionError):
+            kind = "network"
+            message = "Telegram 暂时连不上，国内没开代理时很常见。会自动降低重试频率，不影响飞书。"
+        elif re.search(r"\b401\b", str(exc)):
+            kind = "auth"
+            message = "Telegram 登录失败（401），请检查 .env 里的 TOKEN 并重启。会自动降低重试频率。"
+        else:
+            kind = "api"
+            message = f"Telegram 请求失败（{exc}），会自动降低重试频率。"
+
+        now = time.monotonic()
+        if kind != self.kind:
+            print(f"[telegram] {message}", flush=True)
+            self.kind = kind
+            self.next_report = now + 1800
+            self.silent = 0
+        elif now >= self.next_report:
+            print(f"[telegram] Telegram 仍未恢复，期间已静默重试 {self.silent} 次。", flush=True)
+            self.next_report = now + 1800
+            self.silent = 0
+        else:
+            self.silent += 1
+
+        initial = 10 if kind == "network" else 5
+        self.delay = min(120, self.delay * 2 or initial)
+        time.sleep(self.delay)
+
+    def connected(self):
+        if self.kind:
+            print("[telegram] Telegram 已恢复连接。", flush=True)
+            self.kind = None
+            self.delay = self.silent = 0
+
+
 def _serve(kb, auto_proxy=False):
     """验证 Telegram 连接并长轮询。在自动模式下，切换代理时保留 offset。"""
     started = False
     offset = 0
     failed_ports = set()
+    backoff = _TelegramBackoff()
     while True:
         try:
             if not started:
                 me = tg.api("getMe")
                 print(f"[{time.strftime('%H:%M:%S')}] 收件箱已启动 @{me.get('username')}，Ctrl+C 退出。", flush=True)
+                backoff.connected()
                 started = True
                 failed_ports.clear()
                 continue
@@ -249,36 +293,21 @@ def _serve(kb, auto_proxy=False):
                 "getUpdates", http_timeout=60, timeout=35,
                 offset=offset, allowed_updates=["message", "channel_post"],
             )
-        except ConnectionError as exc:
-            if not started and not auto_proxy:
-                raise
-            if auto_proxy:
+        except (ConnectionError, RuntimeError) as exc:
+            if auto_proxy and isinstance(exc, ConnectionError):
                 current_port = _proxy_port_from_env()
                 if current_port is not None:
                     failed_ports.add(current_port)
                 port = _proxy_port(exclude=frozenset(failed_ports))
                 if port is not None:
                     _set_proxy(_proxy_url(port))
-                    print(
-                        f"[{time.strftime('%H:%M:%S')}] 代理切换 "
-                        f"{current_port or '?'} -> {port}，继续 offset={offset}",
-                        flush=True,
-                    )
+                    # 本轮先试完其他端口，避免每次切换都写日志。
                     continue
-                # 本轮可用端口都试过了，等待后允许重试。
-                failed_ports.clear()
-            print(f"[{time.strftime('%H:%M:%S')}] {exc}，10 秒后重试", flush=True)
-            time.sleep(10)
-            continue
-        except RuntimeError as exc:
-            if not started and not auto_proxy:
-                raise
             failed_ports.clear()
-            action = "拉取" if started else "启动检查"
-            print(f"[{time.strftime('%H:%M:%S')}] {action}失败：{exc}", flush=True)
-            time.sleep(5)
+            backoff.failed(exc)
             continue
 
+        backoff.connected()
         failed_ports.clear()
         for u in updates:
             offset = u["update_id"] + 1

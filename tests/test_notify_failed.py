@@ -22,7 +22,7 @@ class FailedSummaryTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, clear=True, FEISHU_APP_ID="id",
                                      FEISHU_APP_SECRET="secret"))
         self.enterContext(patch.object(feishu, "STATE_FILE", self.state))
-        self.enterContext(patch.object(feishu, "_seen", set()))
+        self.enterContext(patch.dict(feishu._seen, clear=True))
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.tg = self.enterContext(patch.object(inbox.tg, "send"))
         self.chats = self.enterContext(patch.object(feishu, "_list_chats"))

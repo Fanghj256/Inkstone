@@ -25,7 +25,7 @@ class FeishuMessageTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, FEISHU_CHAT_IDS=""))
         self.kb = Path(".")
         self.send = self.enterContext(patch.object(feishu, "send_text"))
-        self.enterContext(patch.object(feishu, "_seen", set()))
+        self.enterContext(patch.dict(feishu._seen, clear=True))
 
     def test_post_locales_and_paragraphs(self):
         post = {"title": "标题", "content": [
@@ -293,4 +293,4 @@ class FeishuMessageTest(unittest.TestCase):
         ):
             feishu.backfill(self.kb)
         self.assertEqual([call.args[3] for call in handle.call_args_list], [[VIDEO], [ARTICLE]])
-        self.assertEqual(feishu._seen, {"mid", "post"})
+        self.assertEqual(set(feishu._seen), {"mid", "post"})
