@@ -19,7 +19,8 @@ from store import atomic_write_text
 
 BASE = "https://open.feishu.cn/open-apis"
 _SEEN_LIMIT = 2000
-_seen = OrderedDict()
+_seen = OrderedDict()  # 仅存已完成消息
+_inflight = {}
 _seen_lock = threading.Lock()
 # 飞书通用错误码：仅重试租户凭证失效，不重试应用/用户凭证或格式错误。
 _TOKEN_ERRORS = {99991663, 99991665}
@@ -118,6 +119,10 @@ def _download_error(response):
     return code if type(code) is int and code else None
 
 
+class _UnavailableResource(RuntimeError):
+    """资源明确不可下载，无需反复请求。"""
+
+
 def _api(request, url, *, download=False, check_status=False, **kwargs):
     """仅鉴权失败时重放一次。下载成功时直接返回原始字节。"""
     token, generation = _token_snapshot()
@@ -145,6 +150,15 @@ def _api(request, url, *, download=False, check_status=False, **kwargs):
             continue
         if download:
             if response.status_code != 200 or code:
+                # 消息资源接口的 234019（查询权限失败）和存储故障仍需重试。
+                permanent = code in {
+                    230110, 234001, 234003, 234004, 234005, 234009, 234037,
+                    234038, 234040, 234041, 234043, 99991672,
+                }
+                if (status not in (401, 408, 429) and status < 500
+                        and code not in _TOKEN_ERRORS | {234019, 234042}
+                        and (permanent or status in (400, 403, 404, 410))):
+                    raise _UnavailableResource(f"附件不可用 HTTP {status}，错误码 {code}")
                 raise RuntimeError(f"下载失败 {response.status_code}: {response.text[:200]}")
             return response.content
         if check_status:
@@ -213,7 +227,11 @@ class FeishuChannel:
     limit = 3000
 
     def send_text(self, chat_id, text):
-        send_text(chat_id, text)
+        # 已经落盘的消息不能因为回执发送失败而重复入库。
+        try:
+            send_text(chat_id, text)
+        except Exception as exc:
+            print(f"[feishu] {chat_id} 回执发送失败：{exc}", flush=True)
 
     def send_file(self, chat_id, path, caption=""):
         send_file(chat_id, path, caption)
@@ -530,15 +548,31 @@ def _history(chat_id, start_ts, end_ts):
 
 
 class _BackfillChannel(FeishuChannel):
-    def send_text(self, chat_id, text):
-        # 落盘（包括 failed/）已经完成，回执故障不能导致重复入库。
-        try:
-            super().send_text(chat_id, text)
-        except Exception as exc:
-            print(f"[feishu] {chat_id} 补收回执发送失败：{exc}", flush=True)
+    """按历史消息时间计算待续期限，不碰实时会话的 pending。"""
+
+    def __init__(self, pending):
+        self.pending = pending
+        self.ms = 0
+
+    def advance(self, ms):
+        self.ms = ms
+        if self.pending and ms > self.pending["until"]:
+            self.pending = None
+
+    def set_pending(self, folder):
+        import channels
+
+        self.pending = {"folder": folder, "until": self.ms + channels.RECENT_TTL * 1000}
+
+    def take_pending(self):
+        import channels
+
+        pending, self.pending = self.pending, None
+        if pending and pending["folder"] in channels.ROUTES.values():
+            return pending["folder"]
 
 
-def _recover_message(kb, chat_id, message):
+def _recover_message(kb, chat_id, message, channel):
     import channels
 
     mid = _string(message.get("message_id"))
@@ -560,17 +594,20 @@ def _recover_message(kb, chat_id, message):
             print(f"[feishu] 跳过空消息或会话查询 {mid}")
             return
 
-    if not _claim_message(mid):
+    owner = object()
+    if not _claim_message(mid, owner, polling=True):
         return
+    success = False
     try:
         if kind in ("image", "file"):
-            _handle_file(kb, chat_id, msg, recovery=True)
+            _handle_file(kb, chat_id, msg, recovery=channel)
         else:
-            channels.handle_text(kb, _BackfillChannel(), chat_id, text, allow_commands=command)
-    except Exception:
-        with _seen_lock:
-            _seen.pop(mid, None)
-        raise
+            if command and channels.split_prefix(text)[0]:
+                channel.pending = None  # 新的显式路由取代旧的待续命令。
+            channels.handle_text(kb, channel, chat_id, text, allow_commands=command)
+        success = True
+    finally:
+        _finish_message(mid, owner, success)
 
 
 def _created_ms(message):
@@ -580,70 +617,79 @@ def _created_ms(message):
         return -1
 
 
-def backfill(kb):
-    """按群补收完整的秒区间 [since, now)，首次只设置起点。"""
+def _checkpoint(chat_id, ms, ids=(), pending=None):
+    # 顶层秒游标兼容旧文件，额外保存毫秒余数、边界消息和待续命令。
+    with _state_lock:
+        state = _load_state()
+        current = state.get(chat_id)
+        if type(current) is int and current * 1000 + state.get("_backfill_ms", {}).get(chat_id, 0) > ms:
+            raise RuntimeError("已有更新的补收进度")
+        state[chat_id], offset = divmod(ms, 1000)
+        for key, value in (("_backfill_ms", offset), ("_backfill_ids", list(ids)),
+                           ("_backfill_pending", pending)):
+            entries = state.setdefault(key, {})
+            if value:
+                entries[chat_id] = value
+            else:
+                entries.pop(chat_id, None)
+            if not entries:
+                del state[key]
+        _save_state(state)
+
+
+def _recover_chat(kb, chat_id, now_ms):
     state = _load_state()
-    now = int(time.time())
-    updates = {}
+    since = state.get(chat_id)
+    if type(since) is not int or since <= 0:
+        _checkpoint(chat_id, now_ms)
+        return
+    end = now_ms // 1000
+    if since >= end:
+        return
+    messages = _history(chat_id, since, end)
+    cursor = since * 1000 + state.get("_backfill_ms", {}).get(chat_id, 0)
+    channel = _BackfillChannel(state.get("_backfill_pending", {}).get(chat_id))
+    # 旧版 IDs 覆盖起始秒，新版只需保留当前毫秒的完成记录。
+    done = OrderedDict.fromkeys(state.get("_backfill_ids", {}).get(chat_id, []))
+    previous_ids = set(done)
+    for message in sorted((m for m in messages if isinstance(m, dict)), key=_created_ms):
+        ms = _created_ms(message)
+        mid = _string(message.get("message_id"))
+        if ms < 0:
+            print(f"[feishu] 跳过没有有效时间的消息 {mid}")
+            continue
+        if not cursor <= ms < end * 1000 or mid in previous_ids or mid in done:
+            continue
+        channel.advance(ms)
+        try:
+            _recover_message(kb, chat_id, message, channel)
+        except Exception as exc:
+            print(f"[feishu] {chat_id} 消息 {mid} 补收暂停，下次重试：{exc}", flush=True)
+            return
+        if ms != cursor:
+            done.clear()
+            cursor = ms
+        if mid:
+            done[mid] = None
+            if len(done) > _SEEN_LIMIT:
+                done.popitem(last=False)
+        _checkpoint(chat_id, cursor, done, channel.pending)
+    channel.advance(end * 1000)
+    _checkpoint(chat_id, end * 1000, pending=channel.pending)
+
+
+def backfill(kb):
+    """只查询完整的秒，群内逐条保存进度，首次以毫秒为起点。"""
+    now_ms = int(time.time() * 1000)
     chat_ids = (sorted(_allowed_chat_ids()) if _whitelist_configured()
                 else (chat.get("chat_id") for chat in _list_chats()))
     for chat_id in chat_ids:
         if not _chat_allowed(chat_id):
             continue
-        since = state.get(chat_id)
-        if type(since) is not int or since <= 0:
-            updates[chat_id] = (now, [])
-            continue
-        if since >= now:
-            continue
         try:
-            messages = _history(chat_id, since, now)
+            _recover_chat(kb, chat_id, now_ms)
         except Exception as exc:
-            print(f"[feishu] {chat_id} 补收历史失败，保留原进度：{exc}", flush=True)
-            continue
-
-        # 接口按秒查询。失败后重读最后成功的那一秒，按 ID 防重，
-        # 即使重启或分页改变同一毫秒内的顺序，也不会跳过失败项。
-        cursor = since
-        done = set(state.get("_backfill_ids", {}).get(chat_id, []))
-        for message in sorted((m for m in messages if isinstance(m, dict)), key=_created_ms):
-            second = _created_ms(message) // 1000
-            mid = _string(message.get("message_id"))
-            if second < 0:
-                print(f"[feishu] 跳过没有有效时间的消息 {mid}")
-                continue
-            if not since <= second < now or (second == cursor and mid in done):
-                continue
-            try:
-                _recover_message(kb, chat_id, message)
-            except Exception as exc:
-                print(f"[feishu] {chat_id} 消息 {mid} 补收失败，下次从这里重试：{exc}", flush=True)
-                updates[chat_id] = (cursor, sorted(done))
-                break
-            if second != cursor:
-                cursor, done = second, set()
-            if mid:
-                done.add(mid)
-        else:
-            updates[chat_id] = (now, [])
-
-    # 网络请求期间可能收到实时消息，重新读取并只合并本轮游标。
-    with _state_lock:
-        latest = _load_state()
-        partial = latest.get("_backfill_ids", {})
-        for chat_id, (cursor, ids) in updates.items():
-            if latest.get(chat_id) != state.get(chat_id):
-                continue
-            latest[chat_id] = cursor
-            if ids:
-                partial[chat_id] = ids
-            else:
-                partial.pop(chat_id, None)
-        if partial:
-            latest["_backfill_ids"] = partial
-        else:
-            latest.pop("_backfill_ids", None)
-        _save_state(latest)
+            print(f"[feishu] {chat_id} 补收暂停，保留上次进度：{exc}", flush=True)
 
 
 def download_resource(message_id, file_key, kind="file"):
@@ -656,7 +702,7 @@ def download_resource(message_id, file_key, kind="file"):
     )
 
 
-def _handle_file(kb, chat_id, msg, *, recovery=False):
+def _handle_file(kb, chat_id, msg, *, recovery=None):
     import channels
     import store
 
@@ -679,24 +725,31 @@ def _handle_file(kb, chat_id, msg, *, recovery=False):
             send_text(chat_id, "这条消息还收不了，请改发文件或图片。")
             return
 
-        if not _string(key):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", _string(key)):
             if recovery:
-                print(f"[feishu] 跳过缺少附件标识的消息 {msg.message_id}")
+                print(f"[feishu] 跳过附件标识缺失或无效的消息 {msg.message_id}")
             else:
                 send_text(chat_id, "没读到附件，请重新发送。")
             return
 
-        data = download_resource(msg.message_id, key, kind)
-        folder = channels.take_pending(FeishuChannel(), chat_id) or "002-references/files"
+        try:
+            data = download_resource(msg.message_id, key, kind)
+        except _UnavailableResource as exc:
+            if not recovery:
+                raise
+            print(f"[feishu] 跳过已删除、无权限或无效的附件 {msg.message_id}：{exc}")
+            return
+        channel = recovery or FeishuChannel()
+        folder = channels.take_pending(channel, chat_id) or "002-references/files"
         path = store.save_file(kb, name, data, folder)
         store.git_commit(kb, path, f"file: {path.name}")
-        channel = _BackfillChannel() if recovery else FeishuChannel()
         channel.send_text(chat_id, f"✅ 文件已存入 {folder}\n{path.name}\n{len(data):,} 字节")
         return True
     except Exception as exc:  # noqa: BLE001
         if recovery:
             raise
-        send_text(chat_id, f"⚠️ 文件存入失败：{exc}"[:2000])
+        FeishuChannel().send_text(chat_id, f"⚠️ 文件存入失败：{exc}"[:2000])
+        return False
 
 
 def _handle(kb, chat_id, text, *, allow_commands):
@@ -710,16 +763,38 @@ def _handle(kb, chat_id, text, *, allow_commands):
             send_text(chat_id, f"⚠️ 处理失败：{exc}"[:3000])
         except Exception:  # noqa: BLE001
             pass
+        return False
 
 
-def _claim_message(mid):
+def _claim_message(mid, owner, *, polling=False):
     with _seen_lock:
         if mid in _seen:
             return False
-        _seen[mid] = None
-        if len(_seen) > _SEEN_LIMIT:
-            _seen.popitem(last=False)
+        if mid in _inflight:
+            if polling:
+                raise RuntimeError("这条消息还在处理中")
+            return False
+        _inflight[mid] = owner
         return True
+
+
+def _finish_message(mid, owner, success):
+    with _seen_lock:
+        if _inflight.get(mid) is not owner:
+            return
+        del _inflight[mid]
+        if success:
+            _seen[mid] = None
+            if len(_seen) > _SEEN_LIMIT:
+                _seen.popitem(last=False)
+
+
+def _run_live(kb, msg, *, owner, from_user):
+    success = False
+    try:
+        success = _dispatch(kb, msg, from_user=from_user) is not False
+    finally:
+        _finish_message(msg.message_id, owner, success)
 
 
 def _dispatch(kb, msg, *, from_user=False):
@@ -727,9 +802,10 @@ def _dispatch(kb, msg, *, from_user=False):
         return
     kind = getattr(msg, "message_type", None)
     if kind in _MEDIA_TYPES:
-        if _handle_file(kb, msg.chat_id, msg) and from_user:
+        result = _handle_file(kb, msg.chat_id, msg)
+        if result and from_user:
             _confirm_user_chat(msg.chat_id)
-        return
+        return result
     text, command = _parse_message(kind, getattr(msg, "content", None))
     if from_user and text:
         _confirm_user_chat(msg.chat_id)
@@ -744,7 +820,7 @@ def _dispatch(kb, msg, *, from_user=False):
             print(f"[feishu] 会话 ID 发送失败：{exc}", flush=True)
         return
     if text:
-        _handle(kb, msg.chat_id, text, allow_commands=command)
+        return _handle(kb, msg.chat_id, text, allow_commands=command)
     elif kind != "text":
         hint = ("没读到文字或链接。如果是图片，请直接发图片。" if kind == "post"
                 else "没读到这条消息的内容，请复制链接或文字发给我。")
@@ -760,10 +836,15 @@ def _on_message(kb, event):
         return
     msg = getattr(event, "message", None)
     mid = _string(getattr(msg, "message_id", None))
-    if not mid or not _chat_allowed(getattr(msg, "chat_id", None)) or not _claim_message(mid):
+    owner = object()
+    if not mid or not _chat_allowed(getattr(msg, "chat_id", None)) or not _claim_message(mid, owner):
         return
-    threading.Thread(target=_dispatch, args=(kb, msg),
-                     kwargs={"from_user": sender_type == "user"}, daemon=True).start()
+    try:
+        threading.Thread(target=_run_live, args=(kb, msg),
+                         kwargs={"owner": owner, "from_user": sender_type == "user"}, daemon=True).start()
+    except Exception:
+        _finish_message(mid, owner, False)
+        raise
 
 
 def start(kb):

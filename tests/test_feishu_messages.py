@@ -26,6 +26,7 @@ class FeishuMessageTest(unittest.TestCase):
         self.kb = Path(".")
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.enterContext(patch.dict(feishu._seen, clear=True))
+        self.enterContext(patch.dict(feishu._inflight, clear=True))
 
     def test_post_locales_and_paragraphs(self):
         post = {"title": "标题", "content": [
@@ -253,7 +254,8 @@ class FeishuMessageTest(unittest.TestCase):
             patch.object(feishu.threading, "Thread") as thread,
             patch.object(channels, "handle_urls") as handle,
         ):
-            thread.return_value.start.side_effect = lambda: feishu._dispatch(self.kb, msg)
+            thread.return_value.start.side_effect = lambda: thread.call_args.kwargs["target"](
+                *thread.call_args.kwargs["args"], **thread.call_args.kwargs["kwargs"])
             for live_first in (True, False):
                 with self.subTest(live_first=live_first):
                     feishu._seen.clear()

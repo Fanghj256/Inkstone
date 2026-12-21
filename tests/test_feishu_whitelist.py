@@ -24,6 +24,7 @@ class FeishuWhitelistTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ))
         os.environ.pop("FEISHU_CHAT_IDS", None)
         self.enterContext(patch.dict(feishu._seen, clear=True))
+        self.enterContext(patch.dict(feishu._inflight, clear=True))
         self.enterContext(patch.object(channels, "_pending", {}))
         self.send = self.enterContext(patch.object(feishu, "send_text"))
         self.kb = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -57,7 +58,8 @@ class FeishuWhitelistTest(unittest.TestCase):
                 os.environ["FEISHU_CHAT_IDS"] = raw
                 msg = message(chat, "text", {"text": chat})
                 with patch.object(feishu.threading, "Thread") as thread:
-                    thread.return_value.start.side_effect = lambda: feishu._dispatch(self.kb, msg)
+                    thread.return_value.start.side_effect = lambda: thread.call_args.kwargs["target"](
+                        *thread.call_args.kwargs["args"], **thread.call_args.kwargs["kwargs"])
                     feishu._on_message(self.kb, SimpleNamespace(message=msg))
                 feishu._seen.clear()
         self.assertEqual(len(list((self.kb / "001-inbox").glob("*.md"))), 3)
@@ -137,7 +139,8 @@ class FeishuWhitelistTest(unittest.TestCase):
         chats.assert_not_called()
         self.assertEqual(history.call_args_list, [
             call("oc_dm", 15, 100000), call("oc_group", 20, 100000)])
-        save.assert_called_once_with({"oc_work": 10, "oc_dm": 100000, "oc_group": 100000})
+        self.assertEqual(save.call_count, 4)
+        save.assert_called_with({"oc_work": 10, "oc_dm": 100000, "oc_group": 100000})
         handle.assert_called_once()
         self.assertEqual(handle.call_args.args[2:], ("oc_group", ["https://example.com"]))
         self.assertEqual(set(feishu._seen), {"url"})

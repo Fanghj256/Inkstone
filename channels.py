@@ -57,11 +57,15 @@ def _key(channel, chat_id):
 
 
 def set_pending(channel, chat_id, folder):
+    if hasattr(channel, "set_pending"):
+        return channel.set_pending(folder)
     with _pending_lock:
         _pending[_key(channel, chat_id)] = (folder, time.time() + RECENT_TTL)
 
 
 def take_pending(channel, chat_id):
+    if hasattr(channel, "take_pending"):
+        return channel.take_pending()
     with _pending_lock:
         item = _pending.pop(_key(channel, chat_id), None)
     if not item:

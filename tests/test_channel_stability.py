@@ -272,13 +272,20 @@ class FeishuTokenTest(unittest.TestCase):
 class FeishuSeenTest(unittest.TestCase):
     def test_fifo_and_concurrent_claim(self):
         with patch.object(feishu, "_seen", OrderedDict()), patch.object(feishu, "_SEEN_LIMIT", 3):
+            def complete(mid):
+                owner = object()
+                if not feishu._claim_message(mid, owner):
+                    return False
+                feishu._finish_message(mid, owner, True)
+                return True
+
             for mid in "abc":
-                self.assertTrue(feishu._claim_message(mid))
-            self.assertFalse(feishu._claim_message("a"))
-            self.assertTrue(feishu._claim_message("d"))
+                self.assertTrue(complete(mid))
+            self.assertFalse(complete("a"))
+            self.assertTrue(complete("d"))
             self.assertEqual(list(feishu._seen), list("bcd"))
             with ThreadPoolExecutor(8) as pool:
-                self.assertEqual(sum(pool.map(feishu._claim_message, ["same"] * 100)), 1)
+                self.assertEqual(sum(pool.map(complete, ["same"] * 100)), 1)
             self.assertEqual(list(feishu._seen), ["c", "d", "same"])
 
 

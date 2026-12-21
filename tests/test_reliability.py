@@ -50,7 +50,7 @@ class FeishuHistoryTest(unittest.TestCase):
             get.return_value.json.return_value = {"code": 999, "msg": "temporary failure"}
             feishu.backfill(Path("."))
 
-        save.assert_called_once_with({"chat": 100})
+        save.assert_not_called()
 
 
 class TelegramTest(unittest.TestCase):

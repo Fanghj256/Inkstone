@@ -13,6 +13,8 @@ import channels
 import feishu
 import store
 
+ORIGINAL_DOWNLOAD = feishu.download_resource
+
 
 def msg(mid, ms=12001, kind="text", **content):
     return {"message_id": mid, "create_time": str(ms), "msg_type": kind,
@@ -25,6 +27,7 @@ class BackfillTest(unittest.TestCase):
         self.kb = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, FEISHU_CHAT_IDS="oc_a"))
         self.enterContext(patch.dict(feishu._seen, clear=True))
+        self.enterContext(patch.dict(feishu._inflight, clear=True))
         self.enterContext(patch.dict(channels._pending, clear=True))
         self.enterContext(patch.object(feishu, "STATE_FILE", self.kb / "state.json"))
         self.now = self.enterContext(patch.object(feishu.time, "time", return_value=20))
@@ -76,6 +79,7 @@ class BackfillTest(unittest.TestCase):
             feishu.backfill(self.kb)
             self.assertEqual(set(feishu._seen), {"first", "other"})
             self.assertEqual(feishu._load_state(), {"oc_a": 12, "oc_b": 20,
+                                                    "_backfill_ms": {"oc_a": 1},
                                                     "_backfill_ids": {"oc_a": ["first"]}})
             feishu._seen.clear()
             feishu.backfill(self.kb)
@@ -148,3 +152,136 @@ class BackfillTest(unittest.TestCase):
             "oc_a": 20, "oc_else": 18, feishu._CONFIRMED: ["oc_live"],
             "_backfill_ids": {"oc_else": ["done"]},
         })
+
+    def test_poll_waits_for_live_owner_then_retries_timeout(self):
+        from types import SimpleNamespace
+
+        item = msg("pic", kind="image", image_key="key")
+        live = SimpleNamespace(message_id="pic", chat_id="oc_a", message_type="image",
+                               content=item["body"]["content"])
+        event = SimpleNamespace(message=live, sender=SimpleNamespace(sender_type="user"))
+        observed = []
+
+        def timeout(*args):
+            owner = feishu._inflight["pic"]
+            feishu._finish_message("pic", object(), True)
+            observed.append((self.recover([item]), feishu._inflight.get("pic") is owner))
+            raise requests.Timeout()
+
+        self.download.side_effect = timeout
+        with patch.object(feishu.threading, "Thread") as thread:
+            feishu._on_message(self.kb, event)
+            job = thread.call_args.kwargs
+            job["target"](*job["args"], **job["kwargs"])
+        self.assertEqual(observed, [({"oc_a": 10}, True)])
+        self.assertFalse(feishu._inflight)
+        self.assertNotIn("pic", feishu._seen)
+        self.download.side_effect = None
+        self.assertEqual(self.recover([item]), {"oc_a": 20})
+        feishu._finish_message("pic", job["kwargs"]["owner"], False)
+        self.assertIn("pic", feishu._seen)
+        self.assertEqual(self.download.call_count, 2)
+        self.assertTrue((self.kb / "002-references/files/pic.jpg").exists())
+
+    def test_history_pending_is_private_and_survives_retry(self):
+        live = feishu.FeishuChannel()
+        channels.set_pending(live, "oc_a", "001-inbox")
+        self.recover([msg("video", text="/video")])
+        self.assertEqual(channels.take_pending(live, "oc_a"), "001-inbox")
+        self.now.return_value = 25
+        items = [msg("note", 21000, text="/note"), msg("pic", 22000, "image", image_key="key")]
+        self.download.side_effect = [requests.Timeout(), b"ok"]
+        state = self.recover(items)
+        self.assertEqual(state["_backfill_pending"]["oc_a"]["folder"], "003-notes")
+        self.assertEqual(state["oc_a"], 21)
+        feishu._seen.clear()
+        channels._pending.clear()
+        self.assertEqual(self.recover(items), {"oc_a": 25})
+        self.assertEqual((self.kb / "003-notes/pic.jpg").read_bytes(), b"ok")
+        self.assertFalse(channels._pending)
+
+    def test_invalid_keys_and_permanent_download_errors_do_not_block(self):
+        items = [msg(str(i), kind="file", file_key=k)
+                 for i, k in enumerate(["  ", "", "../bad", 42, "x/y", "a?b"])]
+        items += [msg(str(status), kind="image", image_key="img_key")
+                  for status in (400, 403, 404, 410, 200)]
+        items.append(msg("next"))
+        responses = [self.response(status) for status in (400, 403, 404, 410)]
+        responses.append(self.response(200, 234003))
+        with (patch.object(feishu, "download_resource", ORIGINAL_DOWNLOAD),
+              patch.object(feishu, "_token_snapshot", return_value=("token", 1)),
+              patch.object(feishu, "_session") as session, patch("builtins.print") as log):
+            session.return_value.get.side_effect = responses
+            self.assertEqual(self.recover(items), {"oc_a": 20})
+            self.assertEqual(session.return_value.get.call_count, 5)
+            self.assertIn("附件标识", str(log.call_args_list))
+            self.assertIn("404", str(log.call_args_list))
+        self.assertIn("next", feishu._seen)
+        self.assertEqual(len(list(self.kb.rglob("*.md"))), 1)
+
+    @staticmethod
+    def response(status, code=0):
+        response = requests.Response()
+        response.status_code = status
+        response._content = json.dumps({"code": code, "msg": "error"}).encode() if code else b"ok"
+        return response
+
+    def test_transient_resource_responses_keep_checkpoint(self):
+        items = [msg("doc", kind="file", file_key="key"), msg("later")]
+        with (patch.object(feishu, "download_resource", ORIGINAL_DOWNLOAD),
+              patch.object(feishu, "_token_snapshot", return_value=("token", 1)),
+              patch.object(feishu, "_session") as session):
+            session.return_value.get.side_effect = [
+                self.response(503), self.response(429), self.response(400, 234019),
+                self.response(401), requests.ConnectionError(), self.response(200),
+            ]
+            for _ in range(4):
+                self.assertEqual(self.recover(items), {"oc_a": 10})
+                self.assertFalse(feishu._seen)
+                self.assertFalse(feishu._inflight)
+            self.assertEqual(self.recover(items), {"oc_a": 20})
+        self.assertEqual(list(feishu._seen), ["doc", "later"])
+
+    def test_first_scan_keeps_millisecond_lower_bound(self):
+        feishu._save_state({})
+        self.now.return_value = 20.9
+        self.assertEqual(self.recover([]), {"oc_a": 20, "_backfill_ms": {"oc_a": 900}})
+        self.now.return_value = 22
+        self.assertEqual(self.recover([msg("old", 20100), msg("new", 20950),
+                                       msg("next", 21000)]), {"oc_a": 22})
+        self.assertEqual(list(feishu._seen), ["new", "next"])
+
+    def test_crash_during_second_message_keeps_first_checkpoint(self):
+        items = [msg("first"), msg("second", kind="image", image_key="key")]
+        self.download.side_effect = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.recover(items)
+        self.assertEqual(feishu._load_state(), {"oc_a": 12, "_backfill_ms": {"oc_a": 1},
+                                              "_backfill_ids": {"oc_a": ["first"]}})
+        feishu._seen.clear()
+        self.download.side_effect = None
+        self.assertEqual(self.recover(items), {"oc_a": 20})
+        self.assertEqual(len(list(self.kb.rglob("*.md"))), 1)
+        self.assertTrue((self.kb / "002-references/files/second.jpg").exists())
+
+    def test_new_explicit_route_clears_old_pending(self):
+        self.recover([msg("prefix", text="/video"), msg("note", text="/note hello"),
+                      msg("file", kind="file", file_key="key")])
+        self.assertTrue((self.kb / "002-references/files/file.bin").exists())
+        self.assertNotIn("_backfill_pending", feishu._load_state())
+
+    def test_live_text_error_does_not_mark_done(self):
+        from types import SimpleNamespace
+
+        item = msg("text")
+        live = SimpleNamespace(message_id="text", chat_id="oc_a", message_type="text",
+                               content=item["body"]["content"])
+        owner = object()
+        self.assertTrue(feishu._claim_message("text", owner))
+        with patch.object(channels, "handle_text", side_effect=OSError()):
+            feishu._run_live(self.kb, live, owner=owner, from_user=True)
+        self.assertFalse(feishu._seen)
+        self.assertFalse(feishu._inflight)
+        self.recover([item])
+        self.assertIn("text", feishu._seen)
+        self.assertEqual(len(list(self.kb.rglob("*.md"))), 1)
