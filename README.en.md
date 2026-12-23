@@ -94,7 +94,7 @@ Diagnostics are read-only and never send messages (pass `--offline` when disconn
 
 ## Public roadmap
 
-- **Ready on main (upcoming v0.2.0)**: Feishu-first Windows workflow with a free 1-person team, interactive `manage.py init` and read-only `manage.py doctor`, separated runtime data directory, Feishu group history recovery, Windows video publish hardening, step-by-step quickstart guide, and interactive architecture diagram.
+- **Shipped in v0.2.0**: Feishu-first Windows workflow with a free 1-person team, interactive `manage.py init` and read-only `manage.py doctor`, separated runtime data directory, Feishu group history recovery, Windows video publish hardening, step-by-step quickstart guide, and interactive architecture diagram.
 - **Next up**: Refine extractors and long-running stability based on real-world feedback.
 - **Exploring**: Lightweight local search and review workflows that stay 100% plain-text Markdown.
 - **Non-goals**: No cloud sync service, no built-in rich-text editor, and no forced WeChat/DingTalk integrations—Inkstone stays small, focused, and local-first.
