@@ -25,8 +25,8 @@ No forced folders, no tagging ceremony, and no auto-summaries throwing away deta
 ## Why it feels effortless
 
 - **Feishu-first on Windows, no proxy or IT approval**: A free personal 1-person Feishu team makes you the admin—zero server hosting, zero VPN needed, and direct capture of links, forwarded cards, plain notes, and images from mobile (Telegram remains supported as an optional second channel).
-- **Clean privacy boundary**: Add your dedicated inbox group to `FEISHU_CHAT_IDS`, and the bot listens only to that group—never touching work chats.
-- **Resilient across shutdowns**: Once a group has its initial checkpoint, restarting Inkstone catches up on readable group history (text, links, cards, images, and files). Transient per-item failures hold the cursor for automatic retry instead of skipping silently, and startup sends a summary of anything left in `002-references/failed/`. On Windows, video publishing also retries around transient file locks with an atomic fallback copy.
+- **Clean privacy boundary**: Add your dedicated inbox group to `FEISHU_CHAT_IDS`, and live listening plus downtime catch-up stay scoped strictly to allowlisted groups—never disturbing work chats or DMs.
+- **Resilient across shutdowns**: Once a group has its initial checkpoint, restarting Inkstone automatically catches up on missed messages that the bot can still read and download (text, links, cards, images, and files). Transient per-item failures hold the cursor for automatic retry instead of skipping silently, and startup sends a summary of anything left in `002-references/failed/` to any chat with a known recipient. On Windows, video publishing also retries around transient file locks with an atomic fallback copy.
 - **Runtime files stay out of the repo**: Logs (`inbox.log`) and sync state (`feishu_state.json`) live in `%LOCALAPPDATA%\Inkstone` by default, so updating code never dirties your checkout or loses your checkpoint.
 - **Plain local files with Git history**: Everything lands in a simple 4-folder Markdown layout—`001-inbox/` for quick thoughts, `002-references/` for extracted originals, attachments, and failure logs, `003-notes/` for your own notes, and `004-archive/` for finished work you file later. If your archive is a Git repository, every capture commits automatically (add a private remote for automatic backup, or set `AUTO_PUSH=0` to keep it local).
 
@@ -42,7 +42,7 @@ cd Inkstone
 uv sync --locked
 ```
 
-> Want Bilibili / YouTube video transcription and keyframe notes too? Install FFmpeg (`ffmpeg` and `ffprobe` on `PATH`), then run `uv sync --locked --extra video`.
+> Want Bilibili / YouTube video transcription and keyframe notes too? Install FFmpeg (`ffmpeg` and `ffprobe` on `PATH`), then run `uv sync --locked --extra video`. When starting manually from the CLI afterwards, use `uv run --extra video inbox.py` so a bare `uv run` doesn't sync the video extras back out (double-clicking `start-inbox.bat` or `start-inbox.vbs` uses `.venv` directly and needs no extra flag).
 
 ### 2. Run the setup wizard and connect Feishu
 
@@ -54,7 +54,7 @@ The interactive wizard (in Chinese) defaults to Feishu-only on a fresh install. 
 
 Need to create your Feishu app first? Follow the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide) and import the 6 recommended scopes in one click with [feishu-permissions.json](docs/feishu-permissions.json) (or read the English [Feishu setup](docs/operations.en.md#feishu-setup)).
 
-Keep the order in mind: **start `uv run inbox.py` locally first**, then save the persistent connection event `im.message.receive_v1` in the Feishu console and create & publish a version. Invite the bot to your private inbox group, send `/chatid`, add the returned ID to `FEISHU_CHAT_IDS`, and restart.
+Keep the order in mind: **start `uv run inbox.py` locally first** (or `uv run --extra video inbox.py` if you installed video extras), then save the persistent connection event `im.message.receive_v1` in the Feishu console and create & publish a version. Invite the bot to your private inbox group, send `/chatid`, add the returned ID to `FEISHU_CHAT_IDS`, and restart.
 
 ### 3. Run diagnostics and switch to silent background mode
 
@@ -73,7 +73,7 @@ Diagnostics are read-only and never send messages (pass `--offline` when disconn
   git -C D:\my-kb log -1 --stat
   ```
   Confirm a new `.md` file and commit under `001-inbox/`.
-- **Enable Telegram**: Get a bot `TOKEN` from `@BotFather` and put it in `.env`. Leaving `PROXY` blank auto-detects local proxy ports (`7897`, `10808`, `7890`). Leave `CHAT_ID` empty on the first run of `uv run inbox.py`, send a private message to the bot to print your chat ID (that message is skipped), stop with `Ctrl+C`, set `CHAT_ID`, and restart. See the [operations guide](docs/operations.en.md) for dual-channel and proxy details.
+- **Enable Telegram**: If you ran `manage.py init` in Feishu-only mode, `.env` sets `TELEGRAM_ENABLED=0`. To turn Telegram on later, set `TELEGRAM_ENABLED=1` alongside your `@BotFather` `TOKEN` (leaving `PROXY` blank auto-detects local proxy ports `7897`, `10808`, `7890`). Stop any running instance first, leave `CHAT_ID` empty on the first run of `uv run inbox.py` (or `uv run --extra video inbox.py` if you installed video extras), send the bot a private message to print your chat ID (that message is skipped), stop with `Ctrl+C`, set `CHAT_ID`, and restart. See the [operations guide](docs/operations.en.md) for dual-channel and proxy details.
 
 </details>
 
@@ -87,14 +87,14 @@ Diagnostics are read-only and never send messages (pass `--offline` when disconn
 | arXiv & Hugging Face Spaces | Abstract + PDF text / Space README & metadata | arXiv extracts up to the first 40 pages / 120,000 characters |
 | Bilibili, YouTube, Douyin, Kuaishou & Vimeo **video links** | Background queue produces a timestamped transcript, keyframes, and mobile-friendly `note.html`, then sends them back to chat | Requires `--extra video` and FFmpeg; send **video links**, not native Feishu video files; send `/learn <video-id>` to create a draft in `003-notes/` |
 | Plain text thoughts & `/note` | Plain text goes to `001-inbox/`; prefix `/note ` (with a space) for `003-notes/` | Quick thoughts from mobile land right beside your archive |
-| Images & document attachments | Original files saved in `002-references/files/` | Also recovered during Feishu group catch-up after downtime |
+| Images & document attachments | Original files saved in `002-references/files/` | Also caught up after restart when the bot can still read and download them from group history |
 | `/chatid` | Bot replies with the current Feishu chat ID | Paste into `FEISHU_CHAT_IDS` to lock the allowlist |
 
 > **Good to know**: Resending an already-archived URL skips it automatically by normalized URL fingerprint. By [archive convention](template/AGENTS.md) (in Chinese), `002-references/raw/` is read-only—run `uv run manage.py install-hooks` if you want Git to enforce that on commit. If your archive grows large and you want fuzzy concept search beyond editor search or `rg`, see the optional [SAG2 semantic layer](docs/sag-layer.en.md).
 
 ## Public roadmap
 
-- **Shipped in v0.2.0**: Feishu-first Windows workflow with a free 1-person team, interactive `manage.py init` and read-only `manage.py doctor`, separated runtime data directory, Feishu group history recovery, Windows video publish hardening, step-by-step quickstart guide, and interactive architecture diagram.
+- **Ready on main (upcoming v0.2.0)**: Feishu-first Windows workflow with a free 1-person team, interactive `manage.py init` and read-only `manage.py doctor`, separated runtime data directory, Feishu group history recovery, Windows video publish hardening, step-by-step quickstart guide, and interactive architecture diagram.
 - **Next up**: Refine extractors and long-running stability based on real-world feedback.
 - **Exploring**: Lightweight local search and review workflows that stay 100% plain-text Markdown.
 - **Non-goals**: No cloud sync service, no built-in rich-text editor, and no forced WeChat/DingTalk integrations—Inkstone stays small, focused, and local-first.

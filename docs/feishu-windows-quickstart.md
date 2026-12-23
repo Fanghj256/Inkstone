@@ -22,7 +22,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 - **微信、B 站等转发过来的图文卡片 / 富文本**：自动把里面的链接抠出来抓取
 - **纯文字随手记**：直接发进 `001-inbox/`；前面加 `/note `（带空格）存进 `003-notes/`
 - **图片与文件附件**：原样存进 `002-references/files/`
-- **B 站 / YouTube 视频链接**：补装视频扩展依赖后，自动生成带时间戳的文字转录、关键画面截图和手机可读的网页版，再顺手发回飞书
+- **B 站 / YouTube 等视频链接**（不支持直接转发飞书原生视频文件）：补装视频扩展依赖后，自动生成带时间戳的文字转录、关键画面截图和手机可读的网页版，再顺手发回飞书
 - **电脑关机也不怕漏**：首次为群记好进度后，下次开机只补收监听范围内机器人仍可读取的群历史（配了 `FEISHU_CHAT_IDS` 白名单就只限名单内的群；已删除、过期或无权下载的附件会记日志并跳过，不会去翻首次接入前的旧账）
 
 ---
@@ -108,7 +108,7 @@ uv sync --locked
 > ```powershell
 > uv sync --locked --extra video
 > ```
-> 装完视频依赖后，命令行用 `uv run` 启动记得带上 `--extra video`（`uv run --extra video inbox.py`）；要是双击 [start-inbox.bat](../start-inbox.bat) 或 [start-inbox.vbs](../start-inbox.vbs)，脚本会自动走 `.venv`，不用额外加参数。更多视频设置可以看 [视频处理](video.md)。
+> 装完视频依赖后，手动在命令行前台启动推荐带上 `--extra video`（`uv run --extra video inbox.py`），避免裸 `uv run` 在同步环境时把视频依赖移掉；要是双击 [start-inbox.bat](../start-inbox.bat) 或 [start-inbox.vbs](../start-inbox.vbs)，脚本会自动走 `.venv`，不用额外加参数。更多视频设置可以看 [视频处理](video.md)。
 
 ### 3.2 跑中文向导生成 `.env`
 
@@ -118,7 +118,7 @@ uv run python manage.py init
 
 向导会挨个问 6 个问题，不到 1 分钟就能填完：
 
-1. **`知识库文件夹 KB_ROOT，例如 D:\my-kb`**：填一个**还不存在**的新文件夹路径（比如 `D:\my-kb`）；接着问 `目录不存在，创建并复制模板、初始化 Git 吗？[Y/n]`，直接回车就行。已有知识库的话直接填原路径。
+1. **`知识库文件夹 KB_ROOT，例如 D:\my-kb`**：填一个**还不存在**的新文件夹路径（比如 `D:\my-kb`）；接着问 `目录不存在，创建并复制模板、初始化 Git 吗？[Y/n]`，直接回车就行。如果填的是已有文件夹，直接填原路径即可——注意程序不会替已存在的普通文件夹自动执行 `git init`，只有它本身已是 Git 仓库时才会自动提交。
 2. **`收信方式 1 纯飞书（推荐） / 2 飞书 + Telegram / 3 仅 Telegram`**：直接回车（默认选 `1` 纯飞书）。
 3. **`飞书开放平台 → 凭证与基础信息 → App ID`**：粘贴第 1 步复制的 `App ID`，回车。
 4. **`App Secret（输入隐藏）`**：粘贴 `App Secret` 后回车。屏幕上一个字都不会显示，连星号都没有，这是正常的安全隐藏，不是键盘没反应。
@@ -138,7 +138,7 @@ uv run python manage.py init
 uv run inbox.py
 ```
 
-看到黑框依次打印出运行数据目录、`[feishu] 通道已启用`、`[feishu] 长连接启动中…` 并停在运行状态，就说明连上了。**这个黑框先留着别关。**
+看到黑框依次打印出运行数据目录、`[feishu] 通道已启用`、`[feishu] 长连接启动中…` 且没有报错后，再回到飞书后台点保存，**以飞书后台提示保存成功为准**。**这个黑框先留着别关。**
 
 ---
 
@@ -151,7 +151,7 @@ uv run inbox.py
 保持刚才的黑框开着，切回浏览器的飞书开放平台后台：
 
 1. 左侧菜单点**「事件与回调」** → **「事件配置」**。
-2. 订阅方式选**「使用长连接接收事件」** → 点**「保存」**。本地程序正连着，这一步会直接提示保存成功。
+2. 订阅方式选**「使用长连接接收事件」** → 点**「保存」**。只要本地程序已连上且没报错，这里就会提示保存成功，**以飞书后台提示保存成功为准**（若提示未检测到连接，先确认本地黑框还开着且没有连接报错，稍等几秒再试）。
 3. 就在同一页点**「添加事件」** → 搜索并勾选**「接收消息 v2.0」**（事件名：`im.message.receive_v1`）→ 确认添加。
 
 ### 4.2 创建版本并发布
@@ -172,10 +172,10 @@ uv run inbox.py
 uv run python manage.py doctor
 ```
 
-看体检结果时，**记得逐项核对 `[通过]`，别只瞄一眼末尾的「需处理 0 项」**（比如断网时联网检查只会报 `[提醒]`，机器人还没进群也会跳过群历史试读）：
+看体检结果时，**记得逐项核对 `[通过]`，别只瞄一眼末尾的「需处理 0 项」**（网络波动、限流或断网时，联网检查可能只出 `[提醒]` 而不会直接报 `无法列群`；机器人还没进群时也会跳过群历史试读）：
 
 - 重点看 `.env 已读取`、`KB_ROOT 文件夹存在且可读写`、`飞书凭据验证成功`、`本仓库有一个收件箱实例在运行` 这几项都是 **`[通过]`**。
-- 列群没报 `无法列群` 就正常：机器人还没进群时看到 `[提醒] 未找到可试读的群` 是预期表现；如果已经进过群，这里会显示 `[通过] 已列出 N 个群`。
+- 列群要明确看到 **`[通过] 已列出 N 个群`**（或者机器人还没拉进群时看到 **`[提醒] 未找到可试读的群`**）才算列群通了；要是只出了网络或限流类的 `[提醒]`，稍等一下再重跑核对。
 - 这会儿白名单和开机自启还没配，对应项显示 `[提醒]` 很正常，下一步马上补齐。
 
 ---
@@ -205,7 +205,7 @@ FEISHU_CHAT_IDS=oc_xxxxxxxxxxxxxxxxxxxx
 3. 把群 ID 填进白名单（两种办法随便选一种）：
    - **直接改 `.env`（省事）**：用记事本打开代码目录里的 `.env`，加上或改成 `FEISHU_CHAT_IDS=oc_xxxxxxxxxxxxxxxxxxxx` 保存。
    - **再跑一次向导**：运行 `uv run python manage.py init`，前面已填好的项一路回车保留，到 `FEISHU_CHAT_IDS` 粘贴 `oc_xxxxxxxxxxxxxxxxxxxx`（同样是隐藏输入）。
-4. **重启程序让白名单生效**：切回第 3 步的黑框按 `Ctrl+C`（或双击 [stop-inbox.bat](../stop-inbox.bat)），再重新运行 `uv run inbox.py`。看到黑框打出 `[feishu] 白名单模式（仅监听 1 个指定会话）` 就锁好了。
+4. **重启程序让白名单生效**：切回第 3 步的黑框按 `Ctrl+C`（或双击 [stop-inbox.bat](../stop-inbox.bat)），再重新运行 `uv run inbox.py`（装了视频可选依赖的话请用 `uv run --extra video inbox.py`，避免裸 `uv run` 在同步环境时移掉视频依赖）。看到黑框打出 `[feishu] 白名单模式（仅监听 1 个指定会话）` 就锁好了。
 5. 再跑一次 `uv run python manage.py doctor`，确认 `飞书白名单格式正常`、`机器人已加入所有白名单群`、`已列出 N 个群`（只进了一个群就是 `1 个`）、`群历史试读成功` 全部变成 **`[通过]`**。
 
 ### 5.3 实发一条文字 + 一张图试试水
@@ -250,12 +250,12 @@ Windows 下默认放在 `%LOCALAPPDATA%\Inkstone\`（通常是 `C:\Users\<你的
 
 | 遇到什么情况 | 多半是哪儿卡了 & 怎么解 |
 | --- | --- |
-| **飞书网页保存「长连接」失败** | 本地程序还没开，或者 `.env` 里的 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` 填错了。先跑起 `uv run inbox.py` 留着黑框，再去飞书后台点保存。 |
+| **飞书网页保存「长连接」失败** | 本地程序还没开，或者 `.env` 里的 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` 填错了。先跑起 `uv run inbox.py`（装了视频依赖请用 `uv run --extra video inbox.py`）留着黑框，看到 `长连接启动中…` 且没有报错后，再去飞书后台点保存，以飞书后台提示保存成功为准。 |
 | **群里发消息机器人一点反应没有** | 顺着查这 4 处：① 飞书后台点过「版本管理与发布 → 创建版本 → 确认发布」没有；② `im:message.group_msg` 权限和 `im.message.receive_v1` 事件都配齐没有；③ 机器人拉进当前群没有；④ `.env` 里的 `FEISHU_CHAT_IDS` 有没有漏掉当前群 ID（改完 `.env` 要重启程序）。 |
 | **刚补了权限，体检或运行还报无权限** | 先看权限状态是不是已开通；免审权限可能即时生效，但涉及敏感权限或页面出现「待发布」/ 审核提示时，按提示去「版本管理与发布 → 创建版本 → 确认发布」，生效后再跑 `uv run python manage.py doctor` 复查。 |
 | **发了 B 站 / YouTube 视频链接没法转写** | 默认安装不含视频依赖。先双击 `stop-inbox.bat` 停程序，装好 FFmpeg（确保 `ffmpeg` 和 `ffprobe` 在 PATH 中），再跑 `uv sync --locked --extra video`。后面用命令行启动记得写 `uv run --extra video inbox.py`（直接双击 `start-inbox.bat` / `start-inbox.vbs` 则不用加）。详见 [视频处理](video.md)。 |
 | **想看具体报错，日志在哪？** | 按 `Win + R` 输入 `%LOCALAPPDATA%\Inkstone` 回车，打开 `inbox.log` 拉到最底下看最新几行（自定义过 `INKSTONE_DATA_DIR` 或 `LOG_FILE` 就去对应位置）。发日志求助前记得抹掉隐私链接和路径。 |
 | **后台没黑框，怎么看它活着没、有没有双开？** | 跑 `uv run python manage.py doctor`，它会直接报出本仓库有几个实例在跑（`1 个` 正常，`2 个以上` 就是多开了）。想干净重启，先双击 `stop-inbox.bat`，再双击 `start-inbox.vbs`。 |
-| **文件已经写进目录，但没自动 Git 提交** | 多半是电脑还没配 Git 提交人姓名和邮箱。在 PowerShell 跑 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"` 就好。 |
+| **文件已经写进目录，但没自动 Git 提交** | 先确认 `KB_ROOT` 本身已是 Git 仓库（如果填的是已有普通文件夹，程序不会自动替你执行 `git init`，只有本身已是 Git 仓库时才会自动提交）；如果已经是 Git 仓库，多半是电脑还没配 Git 提交人姓名和邮箱，在 PowerShell 跑 `git config --global user.name "你的名字"` 和 `git config --global user.email "你的邮箱"` 就好。 |
 
 还想折腾代理切换、飞书 + Telegram 双通道、私有仓库云端备份或查完整 `.env` 参数表？继续看 [运行手册](operations.md)。
