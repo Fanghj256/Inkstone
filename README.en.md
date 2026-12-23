@@ -42,7 +42,7 @@ cd Inkstone
 uv sync --locked
 ```
 
-> Want Bilibili / YouTube video transcription and keyframe notes too? Install FFmpeg (`ffmpeg` and `ffprobe` on `PATH`), then run `uv sync --locked --extra video`. When starting manually from the CLI afterwards, use `uv run --extra video inbox.py` so a bare `uv run` doesn't sync the video extras back out (double-clicking `start-inbox.bat` or `start-inbox.vbs` uses `.venv` directly and needs no extra flag).
+> Want Bilibili / YouTube video transcription and keyframe notes too? Install FFmpeg (`ffmpeg` and `ffprobe` on `PATH`), then run `uv sync --locked --extra video`. When starting manually from the CLI afterwards, use `uv run --extra video inbox.py` to ensure video dependencies are available when starting (double-clicking `start-inbox.bat` or `start-inbox.vbs` uses `.venv` directly and needs no extra flag).
 
 ### 2. Run the setup wizard and connect Feishu
 

@@ -108,7 +108,7 @@ uv sync --locked
 > ```powershell
 > uv sync --locked --extra video
 > ```
-> 装完视频依赖后，手动在命令行前台启动推荐带上 `--extra video`（`uv run --extra video inbox.py`），避免裸 `uv run` 在同步环境时把视频依赖移掉；要是双击 [start-inbox.bat](../start-inbox.bat) 或 [start-inbox.vbs](../start-inbox.vbs)，脚本会自动走 `.venv`，不用额外加参数。更多视频设置可以看 [视频处理](video.md)。
+> 装完视频依赖后，手动在命令行前台启动推荐带上 `--extra video`（`uv run --extra video inbox.py`），确保启动时装齐视频依赖；要是双击 [start-inbox.bat](../start-inbox.bat) 或 [start-inbox.vbs](../start-inbox.vbs)，脚本会自动走 `.venv`，不用额外加参数。更多视频设置可以看 [视频处理](video.md)。
 
 ### 3.2 跑中文向导生成 `.env`
 
@@ -205,7 +205,7 @@ FEISHU_CHAT_IDS=oc_xxxxxxxxxxxxxxxxxxxx
 3. 把群 ID 填进白名单（两种办法随便选一种）：
    - **直接改 `.env`（省事）**：用记事本打开代码目录里的 `.env`，加上或改成 `FEISHU_CHAT_IDS=oc_xxxxxxxxxxxxxxxxxxxx` 保存。
    - **再跑一次向导**：运行 `uv run python manage.py init`，前面已填好的项一路回车保留，到 `FEISHU_CHAT_IDS` 粘贴 `oc_xxxxxxxxxxxxxxxxxxxx`（同样是隐藏输入）。
-4. **重启程序让白名单生效**：切回第 3 步的黑框按 `Ctrl+C`（或双击 [stop-inbox.bat](../stop-inbox.bat)），再重新运行 `uv run inbox.py`（装了视频可选依赖的话请用 `uv run --extra video inbox.py`，避免裸 `uv run` 在同步环境时移掉视频依赖）。看到黑框打出 `[feishu] 白名单模式（仅监听 1 个指定会话）` 就锁好了。
+4. **重启程序让白名单生效**：切回第 3 步的黑框按 `Ctrl+C`（或双击 [stop-inbox.bat](../stop-inbox.bat)），再重新运行 `uv run inbox.py`（装了视频可选依赖的话请用 `uv run --extra video inbox.py`，确保启动时装齐视频依赖）。看到黑框打出 `[feishu] 白名单模式（仅监听 1 个指定会话）` 就锁好了。
 5. 再跑一次 `uv run python manage.py doctor`，确认 `飞书白名单格式正常`、`机器人已加入所有白名单群`、`已列出 N 个群`（只进了一个群就是 `1 个`）、`群历史试读成功` 全部变成 **`[通过]`**。
 
 ### 5.3 实发一条文字 + 一张图试试水
