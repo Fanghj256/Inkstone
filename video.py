@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import wave
@@ -1165,11 +1166,14 @@ def _windows_busy(exc):
     code = getattr(exc, "winerror", None)
     if code is not None:
         return code in (5, 32, 33)
-    return os.name == "nt" and (isinstance(exc, PermissionError) or exc.errno == errno.EACCES)
+    return os.name == "nt" and exc.errno == errno.EACCES
+
+
+_BUSY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
 
 
 def _retry_busy(operation):
-    delays = iter((0.05, 0.1, 0.2, 0.4, 0.8))
+    delays = iter(_BUSY_DELAYS)
     while True:
         try:
             return operation()
@@ -1191,28 +1195,66 @@ def _clean_staging(folder):
         )
 
 
-def _publish_bundle(bundle, final):
-    def publish(source):
-        # Windows 的 rename 不覆盖目标；POSIX 还需防止替换已有空目录。
-        if os.path.lexists(final):
-            raise FileExistsError("视频笔记目录已存在")
-        source.rename(final)
+def _rename_noreplace(source, target):
+    if os.name == "nt":
+        return source.rename(target)
 
+    # POSIX rename 可覆盖空目录，必须由内核在改名时同时检查目标。
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(target)
+    if sys.platform == "linux" and hasattr(libc, "renameat2"):
+        # AT_FDCWD, RENAME_NOREPLACE
+        result = libc.renameat2(-100, src, -100, dst, 1)
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        # RENAME_EXCL
+        result = libc.renamex_np(src, dst, 4)
+    else:
+        raise OSError(errno.ENOTSUP, "当前系统不支持安全发布视频目录")
+    if result != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def _publish_once(source, final):
     try:
-        _retry_busy(lambda: publish(bundle))
-        return
+        _rename_noreplace(source, final)
     except OSError as exc:
-        if not _windows_busy(exc) or os.path.lexists(final):
-            raise
-
-    # 原目录可能仍能读取。完整复制后再原子发布，避免读者看到半份笔记。
-    copy = Path(tempfile.mkdtemp(prefix=".inkstone-video-", suffix=".tmp", dir=final.parent))
-    try:
-        shutil.copytree(bundle, copy, dirs_exist_ok=True)
-        _retry_busy(lambda: publish(copy))
-    except BaseException:
-        _clean_staging(copy)
+        if exc.errno in (errno.EEXIST, errno.ENOTEMPTY) or os.path.lexists(final):
+            raise FileExistsError("视频笔记目录已存在") from exc
         raise
+
+
+def _publish_bundle(bundle, final):
+    def reserve_copy():
+        return Path(tempfile.mkdtemp(prefix=".inkstone-video-", suffix=".tmp", dir=final.parent))
+
+    copy = None
+    try:
+        for delay in (*_BUSY_DELAYS, None):
+            try:
+                _publish_once(bundle, final)
+                return
+            except OSError as exc:
+                if not _windows_busy(exc):
+                    raise
+                # 首次拒绝访问就验证父目录写权限，避免在只读位置反复等待。
+                if copy is None and getattr(exc, "winerror", None) in (5, None):
+                    copy = reserve_copy()
+                if delay is None:
+                    break
+                time.sleep(delay)
+
+        # 原目录可能仍能读取。完整复制后再原子发布。
+        if copy is None:
+            copy = reserve_copy()
+        shutil.copytree(bundle, copy, dirs_exist_ok=True)
+        _retry_busy(lambda: _publish_once(copy, final))
+        copy = None
+    finally:
+        if copy is not None:
+            _clean_staging(copy)
 
 
 def process(url, kb, progress=None):

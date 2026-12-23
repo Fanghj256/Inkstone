@@ -43,17 +43,17 @@ class VideoPublishTest(unittest.TestCase):
         self.sleep = self.enterContext(patch.object(video.time, "sleep"))
 
     def lock_source(self):
-        rename = Path.rename
+        rename = video._rename_noreplace
 
         def locked(source, target):
             if source == self.source:
                 raise busy()
             return rename(source, target)
 
-        self.enterContext(patch.object(Path, "rename", locked))
+        self.enterContext(patch.object(video, "_rename_noreplace", locked))
 
     def test_retries_access_denied_and_sharing_violation(self):
-        rename = Path.rename
+        rename = video._rename_noreplace
         errors = iter((5, 32))
 
         def intermittent(src, dst):
@@ -62,15 +62,18 @@ class VideoPublishTest(unittest.TestCase):
                 raise busy(code)
             return rename(src, dst)
 
-        with patch.object(Path, "rename", intermittent):
+        with patch.object(video, "_rename_noreplace", intermittent):
             video._publish_bundle(self.source, self.final)
         self.assertEqual(self.sleep.call_count, 2)
+        self.assertEqual(list(self.final.parent.iterdir()), [self.final])
         self.assertFalse(self.source.exists())
         self.assertTrue((self.final / "meta.json").is_file())
 
     def test_locked_source_publishes_complete_copy(self):
         self.lock_source()
-        video._publish_bundle(self.source, self.final)
+        with patch.object(tempfile, "mkdtemp", wraps=tempfile.mkdtemp) as create:
+            video._publish_bundle(self.source, self.final)
+        create.assert_called_once()
         self.assertLess(sum(call.args[0] for call in self.sleep.call_args_list), 3)
         self.assertEqual(list(self.final.parent.iterdir()), [self.final])
         for name, data in FILES.items():
@@ -110,18 +113,75 @@ class VideoPublishTest(unittest.TestCase):
         self.sleep.assert_not_called()
 
     def test_unrelated_permission_error_is_propagated(self):
-        with patch.object(Path, "rename", side_effect=busy(1314)), self.assertRaises(PermissionError):
+        with patch.object(video, "_rename_noreplace", side_effect=busy(1314)), self.assertRaises(PermissionError):
             video._publish_bundle(self.source, self.final)
         self.sleep.assert_not_called()
         self.assertEqual(list(self.final.parent.iterdir()), [])
 
     def test_destination_denied_even_for_copy(self):
-        with patch.object(Path, "rename", side_effect=busy()), self.assertRaises(PermissionError):
+        with patch.object(video, "_rename_noreplace", side_effect=busy()), self.assertRaises(PermissionError):
             video._publish_bundle(self.source, self.final)
         self.assertEqual(list(self.final.parent.iterdir()), [])
         self.assertTrue((self.source / "meta.json").is_file())
 
+    def test_empty_directory_created_at_rename_survives(self):
+        rename = video._rename_noreplace
+
+        def race(src, dst):
+            dst.mkdir()
+            return rename(src, dst)
+
+        with patch.object(video, "_rename_noreplace", race), self.assertRaises(FileExistsError):
+            video._publish_bundle(self.source, self.final)
+        self.assertEqual(list(self.final.iterdir()), [])
+        self.assertTrue(self.source.exists())
+        self.sleep.assert_not_called()
+
+    def test_concurrent_note_at_rename_is_skipped(self):
+        def race(src, dst):
+            write_bundle(dst)
+            raise OSError(errno.ENOTEMPTY, "directory not empty")
+
+        self.mock_pipeline()
+        with patch.object(video, "_rename_noreplace", race):
+            status, meta, final = video.process("https://youtu.be/example", self.root)
+        self.assertEqual(status, "skip")
+        self.assertEqual(meta, {"title": "sample"})
+        self.assertEqual((final / "meta.json").read_bytes(), FILES["meta.json"])
+        self.sleep.assert_not_called()
+
+    def test_parent_denies_creation_without_waiting(self):
+        with (
+            patch.object(video, "_rename_noreplace", side_effect=busy()),
+            patch.object(tempfile, "mkdtemp", side_effect=busy()) as create,
+            self.assertRaises(PermissionError),
+        ):
+            video._publish_bundle(self.source, self.final)
+        create.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_eperm_without_winerror_is_permanent(self):
+        error = PermissionError(errno.EPERM, "not permitted")
+        with patch.object(video, "_rename_noreplace", side_effect=error), self.assertRaises(PermissionError):
+            video._publish_bundle(self.source, self.final)
+        self.sleep.assert_not_called()
+
+    def mock_pipeline(self):
+        self.enterContext(patch.multiple(
+            video,
+            metadata=Mock(return_value={"title": "sample", "duration": 5}),
+            download_subtitles=Mock(return_value=([{}], "subtitle")),
+            download_video=Mock(),
+            merge_paragraphs=Mock(return_value=[{"text": "sample"}]),
+            extract_candidates=Mock(),
+            add_anchor_frames=Mock(return_value=[{}]),
+            score_frames=Mock(return_value=[{}]),
+            select_frames=Mock(return_value=[{}]),
+            _write_outputs=write_bundle,
+        ))
+
     def test_cleanup_failure_does_not_fail_video_job(self):
+        self.mock_pipeline()
         channel = Mock()
         rmtree = shutil.rmtree
 
@@ -131,15 +191,6 @@ class VideoPublishTest(unittest.TestCase):
             return rmtree(folder, **kwargs)
 
         with (
-            patch.object(video, "metadata", return_value={"title": "sample", "duration": 5}),
-            patch.object(video, "download_subtitles", return_value=([{}], "subtitle")),
-            patch.object(video, "download_video"),
-            patch.object(video, "merge_paragraphs", return_value=[{"text": "sample"}]),
-            patch.object(video, "extract_candidates"),
-            patch.object(video, "add_anchor_frames"),
-            patch.object(video, "score_frames", return_value=[{}]),
-            patch.object(video, "select_frames", return_value=[{}]),
-            patch.object(video, "_write_outputs", side_effect=write_bundle),
             patch.object(shutil, "rmtree", side_effect=locked),
             patch.object(video.store, "git_commit") as commit,
             self.assertLogs("video", level="WARNING") as logs,
