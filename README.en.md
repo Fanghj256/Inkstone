@@ -2,217 +2,113 @@
 
 ![Inkstone · Send via Feishu on mobile to local Markdown, auto-archived with Git](assets/readme/hero-en.webp)
 
-Inkstone turns links you send via Telegram or Feishu into local Markdown files, commits them to Git and sends the filenames back to your phone.
-
 [![Tests](https://img.shields.io/github/actions/workflow/status/Fanghj256/Inkstone/test.yml?style=flat-square)](.github/workflows/test.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-315858?style=flat-square)](pyproject.toml)
 [![MIT](https://img.shields.io/badge/License-MIT-875534?style=flat-square)](LICENSE)
 
-## A capture in 30 seconds
+Links you forward to yourself on mobile usually vanish in chat history, and browser bookmarks quietly rot into 404s.
 
-Share `https://github.com/uiverse-io/galaxy` with your bot.
-The [original Telegram receipt](docs/receipt.png) is in Chinese. Here’s the same information in English.
+**Inkstone** is a quiet local inbox built for how people actually read: drop an article, GitHub repo, note, or video link into your private Feishu group on your phone, and your Windows computer saves a **clean, permanent Markdown original** on disk. Back at your desk, open it in VS Code, Obsidian, or any editor to read at your own pace. Whenever you want to summarize, compare, or dig deeper, point your favorite AI tool (Codex, Claude, ChatGPT, Obsidian AI) straight at those local plain-text files—your archive stays on your own drive, free of cloud lock-in.
 
-```text
-Saved · [GitHub] uiverse-io/galaxy
-github · 2,017 characters
-github/20261108-[GitHub]-uiverse-io-galaxy-c8c4c85b.md
-```
+## How it works: read clean originals first, ask AI when you want
 
-Open that file under `002-references/raw/`. Here’s an excerpt from the capture, followed in the file by the repository details and README.
+![Inkstone · 4 Steps from Feishu Message to Local Knowledge Base: Send via Feishu → Always-On Guard → Clean Extraction → Local Archive Ready](assets/readme/workflow-feishu-en.svg)
 
-```markdown
----
-url: https://github.com/uiverse-io/galaxy
-title: '[GitHub] uiverse-io/galaxy'
-source: github
-author: uiverse-io
-fetched_at: '2026-11-08T00:55:00+08:00'
-fetched_via: gh-api
-chars: 2017
-stars: 9642
-language: TypeScript
----
+No forced folders, no tagging ceremony, and no auto-summaries throwing away details:
 
-# [GitHub] uiverse-io/galaxy
+1. **Drop it from your phone**: Forward links, rich cards, notes, images, files, or video URLs into a private Feishu inbox group.
+2. **Read clean Markdown locally**: Inkstone extracts the original text and files it on disk—clutter-free and immune to link rot.
+3. **Ask AI on your terms**: When you actually need synthesis, comparisons, or a command you saw three months ago, hand the plain-text Markdown directly to the AI beside you.
 
-> The largest Open-Source UI Library! ...
-```
+> Want the full picture? Download the [interactive architecture diagram](docs/architecture.html) and open it offline in a browser (Chinese UI, with dark/light themes, guided views, and source links). A 45-second real-device walkthrough video will also be attached to the v0.2.0 Release page.
 
-Run `git log -1 --format=%s` in the archive. Here’s the commit subject for this capture.
+## Why it feels effortless
 
-```text
-add: [GitHub] uiverse-io/galaxy
-```
-
-The receipt confirms the file was written. The commit can fail independently, so check Git for version history.
+- **Feishu-first on Windows, no proxy or IT approval**: A free personal 1-person Feishu team makes you the admin—zero server hosting, zero VPN needed, and direct capture of links, forwarded cards, plain notes, and images from mobile (Telegram remains supported as an optional second channel).
+- **Clean privacy boundary**: Add your dedicated inbox group to `FEISHU_CHAT_IDS`, and the bot listens only to that group—never touching work chats.
+- **Resilient across shutdowns**: Once a group has its initial checkpoint, restarting Inkstone catches up on readable group history (text, links, cards, images, and files). Transient per-item failures hold the cursor for automatic retry instead of skipping silently, and startup sends a summary of anything left in `002-references/failed/`. On Windows, video publishing also retries around transient file locks with an atomic fallback copy.
+- **Runtime files stay out of the repo**: Logs (`inbox.log`) and sync state (`feishu_state.json`) live in `%LOCALAPPDATA%\Inkstone` by default, so updating code never dirties your checkout or loses your checkpoint.
+- **Plain local files with Git history**: Everything lands in a simple 4-folder Markdown layout—`001-inbox/` for quick thoughts, `002-references/` for extracted originals, attachments, and failure logs, `003-notes/` for your own notes, and `004-archive/` for finished work you file later. If your archive is a Git repository, every capture commits automatically (add a private remote for automatic backup, or set `AUTO_PUSH=0` to keep it local).
 
 ## Quick start
 
-These commands use PowerShell on Windows, Python 3.11+, Git and [uv](https://docs.astral.sh/uv/).
-Make sure Git has your name and email configured. A [pip setup](docs/operations.en.md#install-with-pip) works too.
+On Windows, setup takes about 5 minutes with Python 3.11+, Git (with `user.name` and `user.email` configured), and [uv](https://docs.astral.sh/uv/). Prefer `pip`? See [install with pip](docs/operations.en.md#install-with-pip).
 
-### New to Windows + Feishu? Follow the step-by-step guide
-
-No company admin is required: see the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide) and import the [Feishu permissions JSON](docs/feishu-permissions.json) in one click.
-
-### Already have a Feishu app? Use the setup wizard
-
-From the Inkstone checkout, run these commands. To create an app, see the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide) or [Feishu setup](docs/operations.en.md#feishu-setup).
-
-```powershell
-uv run python manage.py init
-uv run python manage.py doctor
-```
-
-The Chinese wizard defaults to Feishu only on a fresh install. Confirm creation of a new folder to copy the template and initialize Git, or choose your existing archive. Press Enter to keep saved values.
-For local checks only, run `uv run python manage.py doctor --offline`. No test messages are sent. Fix any items marked **需处理**.
-Start `uv run inbox.py` before saving the persistent connection event, then create and publish a version. Send `/chatid` in your dedicated group, set `FEISHU_CHAT_IDS` and restart.
-
-The manual steps below let you try local notes first. Skip the template and `.env` copy steps if you used the wizard.
-
-### 1. Install Inkstone and create an archive
-
-Keep the code and your archive in separate repositories. Replace `D:\my-kb` with a path that **doesn’t exist yet**.
+### 1. Clone and install dependencies
 
 ```powershell
 git clone https://github.com/Fanghj256/Inkstone.git
 cd Inkstone
 uv sync --locked
-Copy-Item -Recurse template D:\my-kb
-git -C D:\my-kb init -b main
-Copy-Item .env.example .env
-notepad .env
 ```
 
-Set just this one value for now, then save the file.
+> Want Bilibili / YouTube video transcription and keyframe notes too? Install FFmpeg (`ffmpeg` and `ffprobe` on `PATH`), then run `uv sync --locked --extra video`.
 
-```dotenv
-KB_ROOT=D:\my-kb
-```
-
-### 2. Save a note locally
+### 2. Run the setup wizard and connect Feishu
 
 ```powershell
-uv run inbox.py --text "Next time the request times out, check the proxy port first."
-git -C D:\my-kb log -1 --stat
+uv run python manage.py init
 ```
 
-Look for a commit adding a Markdown file under `001-inbox/`.
-This checks the local write and Git setup without bot credentials.
+The interactive wizard (in Chinese) defaults to Feishu-only on a fresh install. Point `KB_ROOT` to a new folder (such as `D:\my-kb`) to copy the template and initialize Git automatically.
 
-### 3. Connect your phone
+Need to create your Feishu app first? Follow the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide) and import the 6 recommended scopes in one click with [feishu-permissions.json](docs/feishu-permissions.json) (or read the English [Feishu setup](docs/operations.en.md#feishu-setup)).
 
-**Telegram** · Send `/newbot` to `@BotFather` and put the token in `TOKEN`.
-Set `PROXY` to a working HTTP proxy URL. Leaving it blank makes Inkstone wait for a local proxy.
-Leave `CHAT_ID` empty for the first run.
+Keep the order in mind: **start `uv run inbox.py` locally first**, then save the persistent connection event `im.message.receive_v1` in the Feishu console and create & publish a version. Invite the bot to your private inbox group, send `/chatid`, add the returned ID to `FEISHU_CHAT_IDS`, and restart.
 
-**Feishu** · Follow the [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) (Chinese step-by-step guide, with [one-click permissions JSON](docs/feishu-permissions.json)) or the [Feishu setup guide](docs/operations.en.md#feishu-setup) to create a custom app.
-Uncomment and set `FEISHU_APP_ID` and `FEISHU_APP_SECRET`.
-For Feishu alone, leave `TOKEN` and `PROXY` blank. You can also run both channels together.
+### 3. Run diagnostics and switch to silent background mode
 
 ```powershell
-uv run inbox.py
+uv run python manage.py doctor
 ```
 
-On your first Telegram run, send a private message to the bot.
-Inkstone prints your chat ID and skips that message.
-Stop with `Ctrl+C`, set `CHAT_ID` and run the command again.
+Diagnostics are read-only and never send messages (pass `--offline` when disconnected). Once the checks are green and a real text + image test succeeds in your group, stop the foreground terminal and double-click [start-inbox.vbs](start-inbox.vbs) to run silently in the background. Place a **shortcut** to `start-inbox.vbs` in `Win + R` → `shell:startup` to start automatically at sign-in.
 
-Try sharing a public article. To reproduce the GitHub example, install [GitHub CLI](https://cli.github.com/) and run `gh auth login` first.
+<details>
+<summary>Want to test a local note first, or enable Telegram as a second channel?</summary>
 
-The bot prints its data directory at startup. On Windows, look in `%LOCALAPPDATA%\Inkstone` for `inbox.log` and `feishu_state.json`. Set `INKSTONE_DATA_DIR` in `.env` or your environment to change it. On first use, Feishu copies the old checkpoint from the checkout only if the destination file is missing. See the [operations guide](docs/operations.en.md#runtime-files) for other platforms and upgrade notes.
+- **Test local capture without a bot**: Set `KB_ROOT=D:\my-kb` in `.env` (after `Copy-Item -Recurse template D:\my-kb` and `git -C D:\my-kb init -b main`), then run:
+  ```powershell
+  uv run inbox.py --text "Next time the request times out, check the proxy port first."
+  git -C D:\my-kb log -1 --stat
+  ```
+  Confirm a new `.md` file and commit under `001-inbox/`.
+- **Enable Telegram**: Get a bot `TOKEN` from `@BotFather` and put it in `.env`. Leaving `PROXY` blank auto-detects local proxy ports (`7897`, `10808`, `7890`). Leave `CHAT_ID` empty on the first run of `uv run inbox.py`, send a private message to the bot to print your chat ID (that message is skipped), stop with `Ctrl+C`, set `CHAT_ID`, and restart. See the [operations guide](docs/operations.en.md) for dual-channel and proxy details.
 
-## How a link reaches disk
+</details>
 
-![Inkstone · 4 Steps from Feishu Message to Local Knowledge Base: Send via Feishu → Always-On Guard → Clean Extraction → Local Archive Ready](assets/readme/workflow-feishu-en.svg)
+## What you can drop in
 
-> Explore the full offline-ready [interactive architecture diagram](docs/architecture.html) in a browser (Chinese, with theme toggle, guided views, and source links).
-
-[inbox.py](inbox.py) starts the configured channels. [channels.py](channels.py) handles links, message prefixes and receipts.
-Web pages are fetched inline. Videos from both channels share a single background queue.
-
-| Channel | While running | After a restart |
+| What you send | Where it goes | Notes |
 | --- | --- | --- |
-| Telegram | Long polling, restricted to `CHAT_ID` | Pending updates expire after 24 hours. Resend older links. |
-| Feishu | Persistent connection plus group history polling | Starts at the current time for each new chat, then resumes from its checkpoint. |
+| Web articles & WeChat posts | Clean body text in `002-references/raw/` | Falls back to a browser if extraction yields fewer than 200 characters |
+| GitHub repos, issues & PRs | Metadata, README, or discussion body | Requires authenticated [GitHub CLI](https://cli.github.com/) (`gh auth login`) |
+| X, Zhihu, Weibo, Xiaohongshu | Extracted text (plus inline/attached images for X) | X tries fxtwitter first; Zhihu/Weibo/Xiaohongshu use [ego-browser](https://github.com/citrolabs/ego-lite) when needed |
+| arXiv & Hugging Face Spaces | Abstract + PDF text / Space README & metadata | arXiv extracts up to the first 40 pages / 120,000 characters |
+| Bilibili, YouTube, Douyin, Kuaishou & Vimeo **video links** | Background queue produces a timestamped transcript, keyframes, and mobile-friendly `note.html`, then sends them back to chat | Requires `--extra video` and FFmpeg; send **video links**, not native Feishu video files; send `/learn <video-id>` to create a draft in `003-notes/` |
+| Plain text thoughts & `/note` | Plain text goes to `001-inbox/`; prefix `/note ` (with a space) for `003-notes/` | Quick thoughts from mobile land right beside your archive |
+| Images & document attachments | Original files saved in `002-references/files/` | Also recovered during Feishu group catch-up after downtime |
+| `/chatid` | Bot replies with the current Feishu chat ID | Paste into `FEISHU_CHAT_IDS` to lock the allowlist |
 
-Use a private Feishu group with just you and the bot.
-History recovery includes notes, images, files and links shared in messages, rich text and cards.
-If a receipt goes missing, check your files and commits before [retrying](docs/operations.en.md#downtime-and-recovery).
+> **Good to know**: Resending an already-archived URL skips it automatically by normalized URL fingerprint. By [archive convention](template/AGENTS.md) (in Chinese), `002-references/raw/` is read-only—run `uv run manage.py install-hooks` if you want Git to enforce that on commit. If your archive grows large and you want fuzzy concept search beyond editor search or `rg`, see the optional [SAG2 semantic layer](docs/sag-layer.en.md).
 
-### Supported sources
+## Public roadmap
 
-| Link | What you get | Requirements and limits |
-| --- | --- | --- |
-| Web pages and WeChat articles | Body text via `trafilatura` | Tries a browser if extraction yields fewer than 200 characters |
-| GitHub | Repository details and README, or an issue or PR body | Authenticated `gh` |
-| X | Posts, articles and images | Tries fxtwitter first, then a browser |
-| Zhihu, Weibo, Xiaohongshu | Text visible in the browser | [ego-browser](https://github.com/citrolabs/ego-lite), sometimes a signed-in session |
-| Hugging Face Spaces | README and metadata | The running app stays on the site |
-| arXiv | Abstract and extractable PDF text | First 40 pages, up to 120,000 body characters |
-| Bilibili, YouTube, Douyin, Kuaishou, Vimeo | Timestamped transcript and selected frames | Video dependencies required. Some links need cookies or won’t download. |
-
-[Extractors](sources/__init__.py) are selected by domain.
-[store.py](store.py) fingerprints the normalized URL and records the source, author and capture time.
-Resending a saved page skips it, even if the page has changed since you saved it.
-
-### Catching a single command in a video
-
-A presenter changes one flag in a terminal. The screen barely moves.
-To catch edits that scene detection misses, the [video pipeline](video.py) also samples at transcript paragraph boundaries and regular intervals, then uses OCR to help rank the frames.
-It reads platform captions when available and runs Whisper locally otherwise.
-
-Install FFmpeg with both `ffmpeg` and `ffprobe` on your PATH.
-Stop any running instance before installing the extra dependencies and restarting Inkstone.
-
-```powershell
-uv sync --locked --extra video
-uv run --extra video inbox.py
-```
-
-Send `/learn` followed by a space and the video ID from the receipt to start a draft in `003-notes/` linked to the source material.
-[Frame selection, output files and cookies](docs/video.en.md)
-
-## Why keep sources and notes apart?
-
-It’s hard to predict which sentence will matter later. Three months later, a single flag in a shell command might be the clue that helps you fix a bug.
-Inkstone skips the tagging step and saves the extracted text without asking a model to summarize it.
-
-| Folder | What goes there |
-| --- | --- |
-| `001-inbox/` | A thought sent as plain text |
-| `002-references/` | Captures in `raw/`, attachments in `files/` and fetch errors in `failed/` |
-| `003-notes/` | Your own conclusions, sent as `/note` followed by a space and some text |
-| `004-archive/` | Published work and feedback you file yourself |
-
-The [archive conventions](template/AGENTS.md) (in Chinese) treat `raw/` as read-only.
-An [optional Git hook](docs/operations.en.md#maintenance-and-development) checks that rule at commit time.
-Extraction can miss paragraphs and speech recognition makes mistakes. Check important quotes against the original.
-
-Use your own editor to read the files. Inkstone has no built-in editor, graph, sync service or automatic summaries.
-The archive lives on your computer. Messages still pass through the chat provider.
-Inkstone only attempts a push when a remote exists. Set `AUTO_PUSH=0` to disable it.
-
-## Optional semantic search
-
-Start with editor search or `rg`. If you remember the idea but forget the words, you can build a disposable SAG2 index over `raw/`.
-Semantic queries require JEV and may send questions and excerpts to an external service.
-See the [setup, measurements and caveats](docs/sag-layer.en.md).
+- **Shipped in v0.2.0**: Feishu-first Windows workflow with a free 1-person team, interactive `manage.py init` and read-only `manage.py doctor`, separated runtime data directory, Feishu group history recovery, Windows video publish hardening, step-by-step quickstart guide, and interactive architecture diagram.
+- **Next up**: Refine extractors and long-running stability based on real-world feedback.
+- **Exploring**: Lightweight local search and review workflows that stay 100% plain-text Markdown.
+- **Non-goals**: No cloud sync service, no built-in rich-text editor, and no forced WeChat/DingTalk integrations—Inkstone stays small, focused, and local-first.
 
 ## Further reading
 
-- [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) · Personal free team setup on Windows in 3–5 minutes (Chinese step-by-step guide, with [Feishu permissions JSON](docs/feishu-permissions.json))
-- [Operations guide](docs/operations.en.md) · Feishu permissions, startup, proxy changes, configuration, troubleshooting and private backups
-- [Video processing](docs/video.en.md) · Captions, transcription, frame selection and file sizes
-- [Maintenance and development](docs/operations.en.md#maintenance-and-development) · Archive checks, recorded deletions, new sources and offline tests
-- [Interactive architecture diagram](docs/architecture.html) · Download and open offline to explore the v0.2.0 Feishu-first architecture and optional Telegram channel (in Chinese)
-- [Changelog](CHANGELOG.md)
+- [Windows + Feishu quickstart guide](docs/feishu-windows-quickstart.md) · Personal 1-person free team setup in 3–5 minutes (Chinese, with [feishu-permissions.json](docs/feishu-permissions.json))
+- [Operations guide](docs/operations.en.md) · pip setup, startup, proxy switching, configuration table, downtime recovery, and private backups
+- [Video processing](docs/video.en.md) · Captions, local Whisper transcription, frame selection, and cookies
+- [Maintenance and development](docs/operations.en.md#maintenance-and-development) · Archive checks, audited deletions, adding sources, and offline tests
+- [Optional semantic search (SAG2)](docs/sag-layer.en.md) · Setup, measurements, and caveats
+- [Interactive architecture diagram](docs/architecture.html) · Download and open offline in a browser (Chinese)
+- [Changelog](CHANGELOG.md) · [中文首页](README.md)
 
-## Credits and license
+**Credits**: The local Markdown + Git + browser-capture workflow was inspired by [@realchendahuang](https://x.com/realchendahuang)’s post on Git, Wu, Hermes, and Ego Lite; transcript-boundary keyframe anchoring draws from `--text-anchors` in [claude-real-video](https://github.com/HUANGCHIHHUNGLeo/claude-real-video).
 
-[@realchendahuang](https://x.com/realchendahuang)’s post on Git, Wu, Hermes and Ego Lite inspired the combination of local Markdown, Git and browser capture.
-Inkstone uses domain-specific scripts to handle multiple sources.
-The idea of sampling at transcript boundaries comes from `--text-anchors` in [claude-real-video](https://github.com/HUANGCHIHHUNGLeo/claude-real-video).
-
-[MIT license](LICENSE)
+Licensed under the [MIT license](LICENSE).
