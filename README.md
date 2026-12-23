@@ -20,7 +20,15 @@
 2. **电脑从容看原文**：后台程序按来源把正文和结构留存在本地，存成纯文本 Markdown。回到电脑打开文件夹，就是清爽、无广告、不怕原网页哪天删掉的一手资料。
 3. **需要时直接问 AI**：读完想提炼重点、跨文章对比，或者排查三个月前看过的一行命令，直接让 Codex、Claude、ChatGPT 或 Obsidian AI 读本地 Markdown 文件回答，自己说了算。
 
-> 想看完整的数据流和模块细节，可以下载 [交互式架构原理图](docs/architecture.html) 用浏览器离线打开（支持深浅主题切换、视角聚焦与源码跳转）。v0.2.0 Release 页面也会附上 45 秒实机演示视频，直观展示从手机飞书随手转发到本地落盘的完整过程。
+> 想看完整的数据流和模块细节，可以下载 [交互式架构原理图](docs/architecture.html) 用浏览器离线打开（支持深浅主题切换、视角聚焦与源码跳转）。
+
+## 45 秒实机演示
+
+飞书随手转发网页链接 → 电脑自动落盘成干净的本地 Markdown 原文，在 VS Code 预览里从容细读 → 需要时切进 AI 直接提问整理。
+
+https://github.com/user-attachments/assets/e13acd77-579e-45be-9241-265c938a7470
+
+<sub>如播放器加载较慢，也可直接前往 [v0.2.0 Release 页面](https://github.com/Fanghj256/Inkstone/releases/tag/v0.2.0) 下载观看 `inkstone-v0.2.0-demo.mp4`。</sub>
 
 ## 为什么用起来顺手
 

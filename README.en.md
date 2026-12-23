@@ -20,7 +20,15 @@ No forced folders, no tagging ceremony, and no auto-summaries throwing away deta
 2. **Read clean Markdown locally**: Inkstone extracts the original text and files it on disk—clutter-free and immune to link rot.
 3. **Ask AI on your terms**: When you actually need synthesis, comparisons, or a command you saw three months ago, hand the plain-text Markdown directly to the AI beside you.
 
-> Want the full picture? Download the [interactive architecture diagram](docs/architecture.html) and open it offline in a browser (Chinese UI, with dark/light themes, guided views, and source links). A 45-second real-device walkthrough video will also be attached to the v0.2.0 Release page.
+> Want the full picture? Download the [interactive architecture diagram](docs/architecture.html) and open it offline in a browser (Chinese UI, with dark/light themes, guided views, and source links).
+
+## 45-Second Live Demo
+
+Forward a web link in Feishu → Inkstone saves a clean local Markdown original to read calmly in VS Code preview → switch to AI whenever you want to ask questions or organize notes.
+
+https://github.com/user-attachments/assets/e13acd77-579e-45be-9241-265c938a7470
+
+<sub>If the player loads slowly, you can also download `inkstone-v0.2.0-demo.mp4` directly from the [v0.2.0 Release page](https://github.com/Fanghj256/Inkstone/releases/tag/v0.2.0).</sub>
 
 ## Why it feels effortless
 
