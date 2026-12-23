@@ -14,14 +14,17 @@
 
 import base64
 import difflib
+import errno
 import html
 import json
+import logging
 import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 import wave
 from datetime import datetime
 from pathlib import Path
@@ -1158,6 +1161,60 @@ def note_draft(kb, ref, extra=""):
 # 入口
 # --------------------------------------------------------------------------
 
+def _windows_busy(exc):
+    code = getattr(exc, "winerror", None)
+    if code is not None:
+        return code in (5, 32, 33)
+    return os.name == "nt" and (isinstance(exc, PermissionError) or exc.errno == errno.EACCES)
+
+
+def _retry_busy(operation):
+    delays = iter((0.05, 0.1, 0.2, 0.4, 0.8))
+    while True:
+        try:
+            return operation()
+        except OSError as exc:
+            delay = next(delays, None)
+            if delay is None or not _windows_busy(exc):
+                raise
+            time.sleep(delay)
+
+
+def _clean_staging(folder):
+    try:
+        _retry_busy(lambda: shutil.rmtree(folder))
+    except OSError as exc:
+        # 清理失败不能改变发布结果，也不能盖住写入时的原始异常。
+        logging.getLogger(__name__).warning(
+            "视频临时目录 %s 未能清理（错误码 %s），请稍后手动删除该临时目录。",
+            folder.name, getattr(exc, "winerror", None) or exc.errno,
+        )
+
+
+def _publish_bundle(bundle, final):
+    def publish(source):
+        # Windows 的 rename 不覆盖目标；POSIX 还需防止替换已有空目录。
+        if os.path.lexists(final):
+            raise FileExistsError("视频笔记目录已存在")
+        source.rename(final)
+
+    try:
+        _retry_busy(lambda: publish(bundle))
+        return
+    except OSError as exc:
+        if not _windows_busy(exc) or os.path.lexists(final):
+            raise
+
+    # 原目录可能仍能读取。完整复制后再原子发布，避免读者看到半份笔记。
+    copy = Path(tempfile.mkdtemp(prefix=".inkstone-video-", suffix=".tmp", dir=final.parent))
+    try:
+        shutil.copytree(bundle, copy, dirs_exist_ok=True)
+        _retry_busy(lambda: publish(copy))
+    except BaseException:
+        _clean_staging(copy)
+        raise
+
+
 def process(url, kb, progress=None):
     def note(text):
         if progress:
@@ -1246,18 +1303,21 @@ def process(url, kb, progress=None):
             "frames": len(selected),
         }
         video_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(
+        staging = Path(tempfile.mkdtemp(
             prefix=".inkstone-video-", suffix=".tmp", dir=video_root.parent,
-        ) as staging:
-            bundle = Path(staging) / folder_name
+        ))
+        try:
+            bundle = staging / folder_name
             meta = _write_outputs(bundle, meta, paragraphs, selected)
             try:
-                bundle.rename(final)
-            except OSError:
+                _publish_bundle(bundle, final)
+            except FileExistsError:
                 existing_meta = final / "meta.json"
                 if not existing_meta.is_file():
                     raise
                 return "skip", json.loads(existing_meta.read_text(encoding="utf-8")), final
+        finally:
+            _clean_staging(staging)
         store.git_commit(kb, final, title)
         return "ok", meta, final
 
