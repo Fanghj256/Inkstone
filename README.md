@@ -26,7 +26,7 @@
 
 飞书随手转发网页链接 → 电脑自动落盘成干净的本地 Markdown 原文，在 VS Code 预览里从容细读 → 需要时切进 AI 直接提问整理。
 
-https://github.com/user-attachments/assets/e13acd77-579e-45be-9241-265c938a7470
+https://github.com/user-attachments/assets/6b6f0d6a-8426-4eca-8ed9-03a0563a334f
 
 <sub>如播放器加载较慢，也可直接前往 [v0.2.0 Release 页面](https://github.com/Fanghj256/Inkstone/releases/tag/v0.2.0) 下载观看 `inkstone-v0.2.0-demo.mp4`。</sub>
 

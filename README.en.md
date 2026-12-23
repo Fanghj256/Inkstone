@@ -26,7 +26,7 @@ No forced folders, no tagging ceremony, and no auto-summaries throwing away deta
 
 Forward a web link in Feishu → Inkstone saves a clean local Markdown original to read calmly in VS Code preview → switch to AI whenever you want to ask questions or organize notes.
 
-https://github.com/user-attachments/assets/e13acd77-579e-45be-9241-265c938a7470
+https://github.com/user-attachments/assets/6b6f0d6a-8426-4eca-8ed9-03a0563a334f
 
 <sub>If the player loads slowly, you can also download `inkstone-v0.2.0-demo.mp4` directly from the [v0.2.0 Release page](https://github.com/Fanghj256/Inkstone/releases/tag/v0.2.0).</sub>
 
